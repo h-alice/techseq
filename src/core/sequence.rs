@@ -3,7 +3,7 @@
 //! A sequence exposes a contiguous slice without prescribing its element type.
 //! Transformations return [`VecSequence<T>`], so arbitrary outputs and nested
 //! sequences share the same container.
-//! 
+//!
 //! Windows own only their outer vector, their elements are immutable slices
 //! borrowing the original data.
 
@@ -45,17 +45,17 @@ impl Error for SequenceError {}
 ///
 /// Implementations expose their elements through [`Sequence::as_slice`] and
 /// support standard [`IntoIterator`] traversal.
-/// 
+///
 /// Owned collections yield owned elements when consumed, whereborrowed slice
 /// implementations yield references.
 /// The associated element type describes the stored values, independent of
 /// whether iteration moves or borrows them.
 ///
 /// Default transformations preserve source order and return [`VecSequence<T>`].
-/// 
+///
 /// Each individual sliding-windows also implement this trait, making nested
 /// sequences directly composable.
-/// 
+///
 /// Implementors supply `IntoIterator` separately, the collection itself
 /// doesnot need to implement [`Iterator`].
 ///
@@ -187,7 +187,7 @@ pub trait Sequence: IntoIterator {
     ///
     /// The closure runs eagerly once per element in source order, may carry
     /// mutable state, and may change the output type.
-    /// 
+    ///
     /// Its results may also borrow source data, this does not require cloning
     /// the source elements.
     ///
@@ -294,7 +294,7 @@ pub trait Sequence: IntoIterator {
     ///
     /// Each window is a reference to an array of exactly `N` elements. This allows
     /// destructuring without indexing or a length-check fallback.
-    /// 
+    ///
     /// Count, overlap, and empty-output behavior match [`Sequence::window`].
     ///
     /// # Errors
