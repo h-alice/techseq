@@ -5,12 +5,12 @@
 //! numerical definitions separate from the pure statistical implementations.
 
 use super::statistics::{self, StatisticsError};
-use crate::core::sequence::{Sequence, VecSequence};
+use crate::core::sequence::{Sequence, SequenceError, VecSequence};
 
 /// Converts a numeric observation to the representation used by calculations.
 ///
 /// All primitive integer and floating-point types implement this trait. Sums and
-/// means, moments, and transformations use `f64`, so integers above `2^53` may lose
+/// means, moments, and arithmetic transformations use `f64`, so integers above `2^53` may lose
 /// precision during conversion.
 ///
 /// Custom implementations need to define both their ordering and numeric conversion.
@@ -65,10 +65,10 @@ impl_numeric!(
 /// # Notes
 ///
 /// - Generic transformations return `VecSequence<U>` rather than requiring their
-/// results to remain numeric.
+///   results to remain numeric.
 ///
-/// - Construction accepts empty data, NaN, and infinity (downstream reductions might
-/// reject).
+/// - Construction accepts empty data, NaN, and infinity. Reductions document how
+///   these values propagate.
 ///
 /// - Import [`NumericSequenceExt`] for reductions.
 ///
@@ -183,6 +183,313 @@ pub trait NumericSequenceExt: Sequence
 where
     Self::Element: Numeric,
 {
+    /// Calculates the natural exponential of every observation.
+    ///
+    /// # Notes
+    ///
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    /// - NaN propagates, negative infinity becomes zero, and positive infinity or overflow
+    /// produces infinity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{exp, Sequence};
+    ///
+    /// let values = exp(&[0.0, 1.0, f64::NEG_INFINITY]);
+    /// assert_eq!(values.get(0), Some(&1.0));
+    /// assert!((values.get(1).unwrap() - std::f64::consts::E).abs() < 1e-12);
+    /// assert_eq!(values.get(2), Some(&0.0));
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::exp`]
+    fn exp(&self) -> VecSequence<f64> {
+        statistics::exp(self)
+    }
+
+    /// Calculates a linearly interpolated empirical quantile.
+    ///
+    /// # Notes
+    /// - Sorts an owned `f64` copy and interpolates at `(len - 1) * q`.
+    /// - Zero selects the minimum and one the maximum, while empty input
+    /// returns `None`.
+    /// - Any NaN observation returns `Some(NaN)`.
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    /// - Sorting costs `O(n log n)` time and `O(n)` extra storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatisticsError::InvalidQuantile`] if `q` is nonfinite or outside
+    /// `[0, 1]`, even when the source is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{quantile, StatisticsError};
+    ///
+    /// let values = [16, 1, 9, 4];
+    /// assert_eq!(quantile(&values, 0.25)?, Some(3.25));
+    /// assert_eq!(quantile(&values, 0.5)?, Some(6.5));
+    /// assert_eq!(values, [16, 1, 9, 4]);
+    /// assert_eq!(quantile(&values, -0.1), Err(StatisticsError::InvalidQuantile));
+    /// # Ok::<(), StatisticsError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::quantile`]
+    fn quantile(&self, q: f64) -> Result<Option<f64>, StatisticsError> {
+        statistics::quantile(self, q)
+    }
+
+    /// Calculates the median through the 0.5 quantile.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    /// - Odd samples select their middle value, even samples **interpolate the middle
+    /// pair**.
+    /// - Empty input returns `None` and NaN propagates.
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::median`]
+    /// - [`statistics::quantile`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::median;
+    ///
+    /// assert_eq!(median(&[3, 1, 2]), Some(2.0));
+    /// assert_eq!(median(&[1, 4, 9, 16]), Some(6.5));
+    /// assert_eq!(median(&Vec::<i32>::new()), None);
+    /// ```
+    fn median(&self) -> Option<f64> {
+        statistics::median(self)
+    }
+
+    /// Returns every value tied for the highest frequency.
+    ///
+    /// # Notes
+    /// - Counts exact original-type equality without sorting or requiring `Eq` or
+    /// - All-unique input returns all values.
+    /// - The first encounting NaN propagates as a singleton, regardless of other frequencies.
+    /// - Counting costs `O(n * u)` time and `O(u)` extra storage as counting.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{mode, Sequence};
+    ///
+    /// assert_eq!(mode(&[2, 1, 2, 1, 3]).as_slice(), &[2, 1]);
+    /// assert_eq!(mode(&[3, 1, 2]).as_slice(), &[3, 1, 2]);
+    /// assert!(mode(&Vec::<f64>::new()).is_empty());
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::mode`]
+    fn mode(&self) -> VecSequence<Self::Element> {
+        statistics::mode(self)
+    }
+
+    /// Calculates the mean absolute deviation around the arithmetic mean.
+    ///
+    /// Unlike VAR, this measures average distance from the mean in the original units,
+    /// without squaring residuals.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    /// - Not to confused with **median** absolute deviation.
+    /// - An infinite observation produces NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::mean_absolute_deviation;
+    ///
+    /// assert_eq!(mean_absolute_deviation(&[1, 2, 3, 4]), Some(1.0));
+    /// assert_eq!(mean_absolute_deviation(&[7]), Some(0.0));
+    /// assert_eq!(mean_absolute_deviation(&Vec::<i32>::new()), None);
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::mean_absolute_deviation`]
+    fn mean_absolute_deviation(&self) -> Option<f64> {
+        statistics::mean_absolute_deviation(self)
+    }
+
+    /// Calculates complete trailing simple moving averages.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+    /// periods, including on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{sma, Sequence, SequenceError};
+    ///
+    /// assert_eq!(sma(&[1, 2, 3, 8, 5], 3)?.as_slice(), &[2.0, 13.0/3.0, 16.0/3.0]);
+    /// assert!(sma(&[1, 2], 3)?.is_empty());
+    /// # Ok::<(), SequenceError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::sma`]
+    fn sma<P: TryInto<usize>>(&self, period: P) -> Result<VecSequence<f64>, SequenceError> {
+        statistics::sma(self, period)
+    }
+
+    /// Calculates an SMA-seeded recursive exponential moving average.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+    /// periods, including on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{ema, Sequence, SequenceError};
+    ///
+    /// assert_eq!(ema(&[1, 2, 3, 8, 5], 3)?.as_slice(), &[2.0, 5.0, 5.0]);
+    /// # Ok::<(), SequenceError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::ema`]
+    fn ema<P: TryInto<usize>>(&self, period: P) -> Result<VecSequence<f64>, SequenceError> {
+        statistics::ema(self, period)
+    }
+
+    /// Calculates endpoint differences across a positive observation lag.
+    ///
+    /// Returns `x[t] - x[t-lag]` after converting endpoints to `f64`, with
+    /// `len.saturating_sub(lag)`
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+    /// lags, including on empty input. Even `usize::MAX` is a valid oversized lag.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{lag_diff, nth_diff, Sequence, SequenceError};
+    ///
+    /// let values = [1, 4, 9, 16];
+    /// assert_eq!(lag_diff(&values, 2)?.as_slice(), &[8.0, 12.0]);
+    /// assert_eq!(nth_diff(&values, 2).as_slice(), &[2.0, 2.0]);
+    /// # Ok::<(), SequenceError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::lag_diff`]
+    fn lag_diff<P: TryInto<usize>>(&self, lag: P) -> Result<VecSequence<f64>, SequenceError> {
+        statistics::lag_diff(self, lag)
+    }
+
+    /// Calculates log return.
+    ///
+    /// Measures multiplicative price changes on logarithmic scale.
+    ///
+    /// # Notes
+    /// - Positive finite prices give log returns, nonpositive or nonfinite endpoints
+    /// follow logarithm/subtraction rules rather than being rejected.
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+    /// lags, even on empty input. Valid oversized lags produce empty output.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{log_return, Sequence, SequenceError};
+    ///
+    /// let result = log_return(&[1, 2, 4], 2)?;
+    /// assert!((result.first().unwrap() - 4.0_f64.ln()).abs() < 1e-12);
+    /// # Ok::<(), SequenceError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::log_return`]
+    fn log_return<P: TryInto<usize>>(&self, lag: P) -> Result<VecSequence<f64>, SequenceError> {
+        statistics::log_return(self, lag)
+    }
+
+    /// Calculates fractional rates of change through log returns.
+    ///
+    /// Composes [`statistics::log_return`] with [`statistics::exp`] and subtracts one: `0.10` means 10%.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+    /// lags, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{roc, Sequence, SequenceError};
+    ///
+    /// let result = roc(&[100, 110, 99], 1)?;
+    /// assert!((result.get(0).unwrap() - 0.10).abs() < 1e-12);
+    /// assert!((result.get(1).unwrap() + 0.10).abs() < 1e-12);
+    /// # Ok::<(), SequenceError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::roc`]
+    fn roc<P: TryInto<usize>>(&self, lag: P) -> Result<VecSequence<f64>, SequenceError> {
+        statistics::roc(self, lag)
+    }
+
+    /// Calculates fractional price returns relative to the first observation.
+    ///
+    /// # Notes
+    /// - F64 conversion happens during calculation, so large integers may lose precision.
+    /// - Fractions, conversion loss, and log/exp rounding follow [`statistics::roc`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{roi, Sequence};
+    ///
+    /// let result = roi(&[100, 110, 99]);
+    /// assert_eq!(result.first(), Some(&0.0));
+    /// assert!((result.last().unwrap() + 0.01).abs() < 1e-12);
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::roi`]
+    fn roi(&self) -> VecSequence<f64> {
+        statistics::roi(self)
+    }
+
     /// Adds a sequence's observations after conversion to `f64`.
     ///
     /// # Notes
@@ -496,7 +803,7 @@ where
 
 impl<S> NumericSequenceExt for S
 where
-    S: Sequence,
+    S: Sequence + ?Sized,
     S::Element: Numeric,
 {
 }

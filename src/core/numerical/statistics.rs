@@ -2,30 +2,37 @@
 //!
 //! These pure functions borrow any compatible [`Sequence`]. Empty-sensitive
 //! reductions return `Option`, while sum retains its zero identity.
-//! Transformations return [`VecSequence<f64>`].
+//! Arithmetic transformations return [`VecSequence<f64>`].
 //!
 //! Numerical extension methods delegate here so formulas have one implementation.
 
 use super::numerical_seq::Numeric;
-use crate::core::sequence::{Sequence, VecSequence};
+use crate::core::sequence::{Sequence, SequenceError, VecSequence, validate_period};
 use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
 
 /// Describes invalid configuration for a statistical calculation.
 ///
+/// Invalid bases and quantile probabilities are configuration errors even on
+/// empty input. Empty samples and nonfinite observations instead retain each
+/// calculation's documented `Option` or IEEE arithmetic behavior.
+///
 /// # Examples
 ///
 /// ```
-/// use techseq::{log, NumericSequence, StatisticsError};
+/// use techseq::{log, quantile, NumericSequence, StatisticsError};
 ///
 /// let values = NumericSequence::new(vec![1.0, 2.0]);
 /// assert_eq!(log(&values, 1.0), Err(StatisticsError::InvalidLogBase));
+/// assert_eq!(quantile(&values, 2.0), Err(StatisticsError::InvalidQuantile));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatisticsError {
     /// The logarithm base is nonfinite, nonpositive, or equal to one.
     InvalidLogBase,
+    /// The quantile probability is nonfinite or outside the inclusive range 0–1.
+    InvalidQuantile,
 }
 
 impl fmt::Display for StatisticsError {
@@ -33,6 +40,9 @@ impl fmt::Display for StatisticsError {
         match self {
             Self::InvalidLogBase => formatter
                 .write_str("logarithm base must be finite, positive, and different from one"),
+            Self::InvalidQuantile => {
+                formatter.write_str("quantile probability must be finite and between zero and one")
+            }
         }
     }
 }
@@ -426,6 +436,405 @@ where
     extremum(sequence.as_slice(), Ordering::Greater)
 }
 
+/// Calculates the natural exponential of every observation.
+///
+/// # Notes
+///
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+/// - NaN propagates, negative infinity becomes zero, and positive infinity or overflow
+/// produces infinity.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{exp, Sequence};
+///
+/// let values = exp(&[0.0, 1.0, f64::NEG_INFINITY]);
+/// assert_eq!(values.get(0), Some(&1.0));
+/// assert!((values.get(1).unwrap() - std::f64::consts::E).abs() < 1e-12);
+/// assert_eq!(values.get(2), Some(&0.0));
+/// ```
+pub fn exp<S>(sequence: &S) -> VecSequence<f64>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    sequence.apply(|value| value.to_f64().exp())
+}
+
+/// Calculates a linearly interpolated empirical quantile.
+///
+/// # Notes
+/// - Sorts an owned `f64` copy and interpolates at `(len - 1) * q`.
+/// - Zero selects the minimum and one the maximum, while empty input
+/// returns `None`.
+/// - Any NaN observation returns `Some(NaN)`.
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+/// - Sorting costs `O(n log n)` time and `O(n)` extra storage.
+///
+/// # Errors
+///
+/// Returns [`StatisticsError::InvalidQuantile`] if `q` is nonfinite or outside
+/// `[0, 1]`, even when the source is empty.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{quantile, StatisticsError};
+///
+/// let values = [16, 1, 9, 4];
+/// assert_eq!(quantile(&values, 0.25)?, Some(3.25));
+/// assert_eq!(quantile(&values, 0.5)?, Some(6.5));
+/// assert_eq!(values, [16, 1, 9, 4]);
+/// assert_eq!(quantile(&values, -0.1), Err(StatisticsError::InvalidQuantile));
+/// # Ok::<(), StatisticsError>(())
+/// ```
+pub fn quantile<S>(sequence: &S, q: f64) -> Result<Option<f64>, StatisticsError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    if !q.is_finite() || !(0.0..=1.0).contains(&q) {
+        return Err(StatisticsError::InvalidQuantile);
+    }
+    let mut values: Vec<f64> = sequence.iter().map(|value| value.to_f64()).collect();
+    if values.is_empty() {
+        return Ok(None);
+    }
+    // Sorting NaNs would give them positions instead of propagating their state.
+    if let Some(nan) = values.iter().copied().find(|value| value.is_nan()) {
+        return Ok(Some(nan));
+    }
+    values.sort_by(f64::total_cmp);
+    let last = values.len() - 1;
+    if q == 1.0 {
+        return Ok(Some(values[last]));
+    }
+    let position = last as f64 * q;
+    // Clamp indices defensively against collection-size conversion rounding.
+    let lower = (position as usize).min(last);
+    let upper = lower.saturating_add(1).min(last);
+    let weight = position.fract();
+    let left = values[lower];
+    let right = values[upper];
+    if weight == 0.0 || lower == upper || left == right {
+        return Ok(Some(left));
+    }
+    // Weighted endpoints avoid overflowing right-left for opposite large values.
+    Ok(Some((1.0 - weight) * left + weight * right))
+}
+
+/// Calculates the median through the 0.5 quantile.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+/// - Odd samples select their middle value, even samples **interpolate the middle
+/// pair**.
+/// - Empty input returns `None` and NaN propagates.
+///
+/// # See also
+/// - [`quantile`].
+///
+/// # Examples
+///
+/// ```
+/// use techseq::median;
+///
+/// assert_eq!(median(&[3, 1, 2]), Some(2.0));
+/// assert_eq!(median(&[1, 4, 9, 16]), Some(6.5));
+/// assert_eq!(median(&Vec::<i32>::new()), None);
+/// ```
+pub fn median<S>(sequence: &S) -> Option<f64>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    quantile(sequence, 0.5).expect("the median probability 0.5 is always valid")
+}
+
+/// Returns every value tied for the highest frequency.
+///
+/// # Notes
+/// - Counts exact original-type equality without sorting or requiring `Eq` or
+/// - All-unique input returns all values.
+/// - The first encounting NaN propagates as a singleton, regardless of other frequencies.
+/// - Counting costs `O(n * u)` time and `O(u)` extra storage as counting.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{mode, Sequence};
+///
+/// assert_eq!(mode(&[2, 1, 2, 1, 3]).as_slice(), &[2, 1]);
+/// assert_eq!(mode(&[3, 1, 2]).as_slice(), &[3, 1, 2]);
+/// assert!(mode(&Vec::<f64>::new()).is_empty());
+/// ```
+pub fn mode<S>(sequence: &S) -> VecSequence<S::Element>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    let mut counts: Vec<(S::Element, usize)> = Vec::new();
+    for value in sequence.iter().copied() {
+        if value.to_f64().is_nan() {
+            return VecSequence::new(vec![value]);
+        }
+        // Compare T, not converted f64 keys: conversion can merge large integers.
+        if let Some((_, count)) = counts.iter_mut().find(|(candidate, _)| *candidate == value) {
+            *count += 1;
+        } else {
+            counts.push((value, 1));
+        }
+    }
+    let highest = counts.iter().map(|(_, count)| *count).max().unwrap_or(0);
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count == highest)
+        .map(|(value, _)| value)
+        .collect()
+}
+
+/// Calculates the mean absolute deviation around the arithmetic mean.
+///
+/// Unlike VAR, this measures average distance from the mean in the original units,
+/// without squaring residuals.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+/// - Not to confused with **median** absolute deviation.
+/// - An infinite observation produces NaN.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::mean_absolute_deviation;
+///
+/// assert_eq!(mean_absolute_deviation(&[1, 2, 3, 4]), Some(1.0));
+/// assert_eq!(mean_absolute_deviation(&[7]), Some(0.0));
+/// assert_eq!(mean_absolute_deviation(&Vec::<i32>::new()), None);
+/// ```
+pub fn mean_absolute_deviation<S>(sequence: &S) -> Option<f64>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    let center = mean(sequence)?;
+    mean(&sequence.apply(|value| (value.to_f64() - center).abs()))
+}
+
+/// Calculates complete trailing simple moving averages.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+/// periods, including on empty input.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{sma, Sequence, SequenceError};
+///
+/// assert_eq!(sma(&[1, 2, 3, 8, 5], 3)?.as_slice(), &[2.0, 13.0/3.0, 16.0/3.0]);
+/// assert!(sma(&[1, 2], 3)?.is_empty());
+/// # Ok::<(), SequenceError>(())
+/// ```
+pub fn sma<S, P>(sequence: &S, period: P) -> Result<VecSequence<f64>, SequenceError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+    P: TryInto<usize>,
+{
+    Ok(sequence.window(period)?.apply(|window| {
+        // A validated positive window cannot have an empty mean.
+        mean(window).expect("a positive-width window is nonempty")
+    }))
+}
+
+/// Calculates an SMA-seeded recursive exponential moving average.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+/// periods, including on empty input.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{ema, Sequence, SequenceError};
+///
+/// assert_eq!(ema(&[1, 2, 3, 8, 5], 3)?.as_slice(), &[2.0, 5.0, 5.0]);
+/// # Ok::<(), SequenceError>(())
+/// ```
+pub fn ema<S, P>(sequence: &S, period: P) -> Result<VecSequence<f64>, SequenceError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+    P: TryInto<usize>,
+{
+    let period = validate_period(period)?;
+    if period > sequence.len() {
+        return Ok(VecSequence::new(Vec::new()));
+    }
+    if period == 1 {
+        return Ok(sequence.apply(|value| value.to_f64()));
+    }
+    let mut observations = sequence.iter().map(|value| value.to_f64());
+    // The length guard guarantees a full seed, with the same summation as mean.
+    let mut current = observations
+        .by_ref()
+        .take(period)
+        .fold(0.0, |sum, x| sum + x)
+        / period as f64;
+    // Convert before addition: a valid usize period need not support period+1.
+    let alpha = 2.0 / (period as f64 + 1.0);
+    let mut output = Vec::with_capacity(sequence.len() - period + 1);
+    output.push(current);
+    for value in observations {
+        current = alpha * value + (1.0 - alpha) * current;
+        output.push(current);
+    }
+    Ok(VecSequence::new(output))
+}
+
+/// Calculates endpoint differences across a positive observation lag.
+///
+/// Returns `x[t] - x[t-lag]` after converting endpoints to `f64`, with
+/// `len.saturating_sub(lag)`
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+/// lags, including on empty input. Even `usize::MAX` is a valid oversized lag.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{lag_diff, nth_diff, Sequence, SequenceError};
+///
+/// let values = [1, 4, 9, 16];
+/// assert_eq!(lag_diff(&values, 2)?.as_slice(), &[8.0, 12.0]);
+/// assert_eq!(nth_diff(&values, 2).as_slice(), &[2.0, 2.0]);
+/// # Ok::<(), SequenceError>(())
+/// ```
+pub fn lag_diff<S, P>(sequence: &S, lag: P) -> Result<VecSequence<f64>, SequenceError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+    P: TryInto<usize>,
+{
+    let lag = validate_period(lag)?;
+    if lag >= sequence.len() {
+        return Ok(VecSequence::new(Vec::new()));
+    }
+    // lag < len guarantees lag+1 fits usize and every window has both endpoints.
+    Ok(sequence
+        .window(lag + 1)?
+        .apply(|window| window[lag].to_f64() - window[0].to_f64()))
+}
+
+/// Calculates log return.
+///
+/// Measures multiplicative price changes on logarithmic scale.
+///
+/// # Notes
+/// - Positive finite prices give log returns, nonpositive or nonfinite endpoints
+/// follow logarithm/subtraction rules rather than being rejected.
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+/// lags, even on empty input. Valid oversized lags produce empty output.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{log_return, Sequence, SequenceError};
+///
+/// let result = log_return(&[1, 2, 4], 2)?;
+/// assert!((result.first().unwrap() - 4.0_f64.ln()).abs() < 1e-12);
+/// # Ok::<(), SequenceError>(())
+/// ```
+pub fn log_return<S, P>(sequence: &S, lag: P) -> Result<VecSequence<f64>, SequenceError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+    P: TryInto<usize>,
+{
+    let lag = validate_period(lag)?;
+    if lag >= sequence.len() {
+        return Ok(VecSequence::new(Vec::new()));
+    }
+    lag_diff(&ln(sequence), lag)
+}
+
+/// Calculates fractional rates of change through log returns.
+///
+/// Composes [`log_return`] with [`exp`] and subtracts one: `0.10` means 10%.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for zero, negative, or unrepresentable
+/// lags, even on empty input.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{roc, Sequence, SequenceError};
+///
+/// let result = roc(&[100, 110, 99], 1)?;
+/// assert!((result.get(0).unwrap() - 0.10).abs() < 1e-12);
+/// assert!((result.get(1).unwrap() + 0.10).abs() < 1e-12);
+/// # Ok::<(), SequenceError>(())
+/// ```
+pub fn roc<S, P>(sequence: &S, lag: P) -> Result<VecSequence<f64>, SequenceError>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+    P: TryInto<usize>,
+{
+    Ok(exp(&log_return(sequence, lag)?).apply(|value| value - 1.0))
+}
+
+/// Calculates fractional price returns relative to the first observation.
+///
+/// # Notes
+/// - F64 conversion happens during calculation, so large integers may lose precision.
+/// - Fractions, conversion loss, and log/exp rounding follow [`roc`].
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{roi, Sequence};
+///
+/// let result = roi(&[100, 110, 99]);
+/// assert_eq!(result.first(), Some(&0.0));
+/// assert!((result.last().unwrap() + 0.01).abs() < 1e-12);
+/// ```
+pub fn roi<S>(sequence: &S) -> VecSequence<f64>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    let logs = ln(sequence);
+    let Some(&baseline) = logs.first() else {
+        return VecSequence::new(Vec::new());
+    };
+    exp(&logs.apply(|value| value - baseline)).apply(|value| value - 1.0)
+}
+
 /// Finds an extremum while preserving original comparisons and NaN values.
 fn extremum<T: Numeric>(values: &[T], direction: Ordering) -> Option<T> {
     let mut result = *values.first()?;
@@ -440,6 +849,300 @@ fn extremum<T: Numeric>(values: &[T], direction: Ordering) -> Option<T> {
         }
     }
     Some(result)
+}
+
+#[cfg(test)]
+mod utility_tests {
+    use super::*;
+
+    /// Compares independently specified floating-point results with tolerance.
+    fn close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() <= 1e-12 * expected.abs().max(1.0),
+            "actual={actual}, expected={expected}"
+        );
+    }
+
+    /// Checks log/exp inversion and explicit IEEE exponential boundaries.
+    #[test]
+    fn exponentials_preserve_shape_and_ieee_values() {
+        let source = [0.25, 1.0, 2.0, 100.0];
+        for (actual, expected) in exp(&ln(&source)).iter().zip(source) {
+            close(*actual, expected);
+        }
+        let output = exp(&[f64::NEG_INFINITY, f64::INFINITY, f64::NAN, 1000.0, -1000.0]);
+        assert_eq!(output.get(0), Some(&0.0));
+        assert_eq!(output.get(1), Some(&f64::INFINITY));
+        assert!(output.get(2).unwrap().is_nan());
+        assert_eq!(output.get(3), Some(&f64::INFINITY));
+        assert_eq!(output.get(4), Some(&0.0));
+        assert!(exp(&Vec::<i32>::new()).is_empty());
+        close(*exp(&[1_i32]).first().unwrap(), std::f64::consts::E);
+    }
+
+    /// Specifies linear interpolation, selection boundaries, and source ownership.
+    #[test]
+    fn quantiles_and_medians_use_linear_interpolation() {
+        let source = [16, 1, 9, 4];
+        for (q, expected) in [
+            (0.0, 1.0),
+            (0.25, 3.25),
+            (0.5, 6.5),
+            (0.75, 10.75),
+            (1.0, 16.0),
+        ] {
+            assert_eq!(quantile(&source, q), Ok(Some(expected)));
+        }
+        assert_eq!(source, [16, 1, 9, 4]);
+        assert_eq!(median(&source), Some(6.5));
+        assert_eq!(median(&[3, 1, 2]), Some(2.0));
+        assert_eq!(median(&[42_f32]), Some(42.0));
+        assert_eq!(quantile(&[7], 0.123), Ok(Some(7.0)));
+        assert_eq!(quantile(&Vec::<i32>::new(), 0.5), Ok(None));
+        assert_eq!(median(&Vec::<i32>::new()), None);
+        // Weighted endpoints must not form MAX - (-MAX) as an intermediate.
+        assert_eq!(median(&[-f64::MAX, f64::MAX]), Some(0.0));
+    }
+
+    /// Separates invalid probability errors from data NaN and empty results.
+    #[test]
+    fn quantiles_validate_before_empty_input_and_propagate_nan() {
+        for source in [vec![], vec![1.0, 2.0], vec![f64::NAN]] {
+            for q in [-0.01, 1.01, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+                assert_eq!(quantile(&source, q), Err(StatisticsError::InvalidQuantile));
+            }
+        }
+        for q in [0.0, 0.5, 1.0] {
+            assert!(
+                quantile(&[1.0, f64::NAN, 2.0], q)
+                    .unwrap()
+                    .unwrap()
+                    .is_nan()
+            );
+        }
+        assert!(median(&[f64::NAN, 1.0]).unwrap().is_nan());
+        assert_eq!(
+            StatisticsError::InvalidQuantile.to_string(),
+            "quantile probability must be finite and between zero and one"
+        );
+    }
+
+    /// Ensures interpolation handles infinities without zero-weight contamination.
+    #[test]
+    fn quantiles_handle_infinite_endpoints() {
+        assert_eq!(quantile(&[1.0, f64::INFINITY], 0.0), Ok(Some(1.0)));
+        assert_eq!(
+            quantile(&[1.0, f64::INFINITY], 0.25),
+            Ok(Some(f64::INFINITY))
+        );
+        assert_eq!(quantile(&[f64::NEG_INFINITY, 1.0], 1.0), Ok(Some(1.0)));
+        assert_eq!(median(&[f64::INFINITY; 2]), Some(f64::INFINITY));
+        assert_eq!(median(&[f64::NEG_INFINITY; 2]), Some(f64::NEG_INFINITY));
+        assert!(
+            median(&[f64::NEG_INFINITY, f64::INFINITY])
+                .unwrap()
+                .is_nan()
+        );
+        assert_eq!(median(&[f64::NEG_INFINITY, 0.0, f64::INFINITY]), Some(0.0));
+    }
+
+    /// Checks exact multimodal counting rather than rounded floating buckets.
+    #[test]
+    fn modes_retain_type_ties_and_first_appearance() {
+        assert_eq!(mode(&[2, 1, 2, 1, 3]).as_slice(), &[2, 1]);
+        assert_eq!(mode(&[3, 1, 2]).as_slice(), &[3, 1, 2]);
+        assert_eq!(mode(&[2, 1, 2, 3, 1, 1]).as_slice(), &[1]);
+        assert_eq!(mode(&[1.1, 1.2, 1.1]).as_slice(), &[1.1]);
+        assert!(mode(&Vec::<f64>::new()).is_empty());
+        let a = 1_u64 << 53;
+        assert_eq!(mode(&[a, a + 1, a + 1]).as_slice(), &[a + 1]);
+        let a = i128::MAX - 1;
+        assert_eq!(mode(&[a, a + 1, a + 1]).as_slice(), &[a + 1]);
+        assert_eq!(
+            mode(&[f64::INFINITY, 1.0, f64::INFINITY]).as_slice(),
+            &[f64::INFINITY]
+        );
+    }
+
+    /// Checks signed-zero representatives and first-NaN propagation regardless of frequency.
+    #[test]
+    fn modes_combine_zeros_and_propagate_nan() {
+        let output = mode(&[-0.0_f64, 0.0, 1.0]);
+        assert_eq!(output.len(), 1);
+        assert_eq!(output.first().unwrap().to_bits(), (-0.0_f64).to_bits());
+        let first_nan = f64::from_bits(0x7ff8_0000_0000_0042);
+        let output = mode(&[1.0, 1.0, first_nan, f64::NAN]);
+        assert_eq!(output.len(), 1);
+        assert_eq!(output.first().unwrap().to_bits(), first_nan.to_bits());
+        assert!(mode(&[f32::NAN]).first().unwrap().is_nan());
+    }
+
+    /// Checks absolute, rather than squared or median-centered, residuals.
+    #[test]
+    fn mean_absolute_deviation_uses_the_mean() {
+        assert_eq!(mean_absolute_deviation(&[1, 2, 3, 4]), Some(1.0));
+        close(mean_absolute_deviation(&[1, 1, 10]).unwrap(), 4.0);
+        assert_eq!(mean_absolute_deviation(&[7]), Some(0.0));
+        assert_eq!(mean_absolute_deviation(&Vec::<i32>::new()), None);
+        assert!(mean_absolute_deviation(&[1.0, f64::NAN]).unwrap().is_nan());
+        assert!(mean_absolute_deviation(&[f64::INFINITY]).unwrap().is_nan());
+    }
+
+    /// Uses a nonlinear fixture to distinguish recurrence from rolling means.
+    #[test]
+    fn moving_averages_have_complete_window_outputs() {
+        let source = [1, 2, 3, 8, 5];
+        assert_eq!(
+            sma(&source, 3).unwrap().as_slice(),
+            &[2.0, 13.0 / 3.0, 16.0 / 3.0]
+        );
+        assert_eq!(ema(&source, 3).unwrap().as_slice(), &[2.0, 5.0, 5.0]);
+        for actual in [sma(&source, 1), ema(&source, 1)] {
+            assert_eq!(actual.unwrap().as_slice(), &[1.0, 2.0, 3.0, 8.0, 5.0]);
+        }
+        assert_eq!(sma(&source, 5).unwrap().as_slice(), &[3.8]);
+        assert_eq!(ema(&source, 5).unwrap().as_slice(), &[3.8]);
+        assert_eq!(source, [1, 2, 3, 8, 5]);
+        // period=2 gives alpha=2/3, not the alpha=1/2 of the period=3 fixture.
+        let output = ema(&[2, 4, 10], 2).unwrap();
+        close(*output.first().unwrap(), 3.0);
+        close(*output.last().unwrap(), 23.0 / 3.0);
+    }
+
+    /// Contrasts finite-window NaN recovery with recursive state contamination.
+    #[test]
+    fn moving_averages_preserve_ieee_arithmetic() {
+        let source = [f64::NAN, 1.0, 2.0, 3.0];
+        let simple = sma(&source, 2).unwrap();
+        assert!(simple.first().unwrap().is_nan());
+        assert_eq!(simple.get(1), Some(&1.5));
+        assert_eq!(simple.get(2), Some(&2.5));
+        assert!(ema(&source, 2).unwrap().iter().all(|x| x.is_nan()));
+        let later_nan = ema(&[1.0, 3.0, f64::NAN, 4.0], 2).unwrap();
+        assert_eq!(later_nan.first(), Some(&2.0));
+        assert!(later_nan.get(1).unwrap().is_nan());
+        assert!(later_nan.last().unwrap().is_nan());
+        let identity = ema(&[f64::NAN, f64::INFINITY, 2.0], 1).unwrap();
+        assert!(identity.first().unwrap().is_nan());
+        assert_eq!(identity.get(1), Some(&f64::INFINITY));
+        assert_eq!(identity.last(), Some(&2.0));
+        assert_eq!(
+            ema(&[f64::INFINITY, 1.0, 2.0], 2).unwrap().last(),
+            Some(&f64::INFINITY)
+        );
+        assert!(
+            ema(&[f64::INFINITY, f64::NEG_INFINITY], 2)
+                .unwrap()
+                .first()
+                .unwrap()
+                .is_nan()
+        );
+        assert_eq!(
+            sma(&[f64::MAX; 2], 2).unwrap().first(),
+            Some(&f64::INFINITY)
+        );
+    }
+
+    /// Applies shared positive-size validation to all new period-based numerical APIs.
+    #[test]
+    fn periods_are_validated_before_empty_or_oversized_cases() {
+        type Kernel<P> = fn(&Vec<i32>, P) -> Result<VecSequence<f64>, SequenceError>;
+        let signed: [Kernel<i32>; 5] = [sma, ema, lag_diff, log_return, roc];
+        let wide: [Kernel<u128>; 5] = [sma, ema, lag_diff, log_return, roc];
+        let native: [Kernel<usize>; 5] = [sma, ema, lag_diff, log_return, roc];
+        for source in [vec![], vec![1], vec![1, 2, 3]] {
+            for kernel in signed {
+                assert_eq!(kernel(&source, 0), Err(SequenceError::InvalidPeriod));
+                assert_eq!(kernel(&source, -1), Err(SequenceError::InvalidPeriod));
+                assert!(kernel(&source, 4).unwrap().is_empty());
+            }
+            for kernel in wide {
+                assert_eq!(
+                    kernel(&source, u128::MAX),
+                    Err(SequenceError::InvalidPeriod)
+                );
+            }
+            for kernel in native {
+                assert!(kernel(&source, usize::MAX).unwrap().is_empty());
+                if source.is_empty() {
+                    assert!(kernel(&source, 1).unwrap().is_empty());
+                }
+            }
+        }
+    }
+
+    /// Distinguishes lagged endpoint subtraction from higher-order differentiation.
+    #[test]
+    fn lagged_differences_only_use_endpoints() {
+        let source = [1, 4, 9, 16];
+        assert_eq!(lag_diff(&source, 2).unwrap().as_slice(), &[8.0, 12.0]);
+        assert_eq!(nth_diff(&source, 2).as_slice(), &[2.0, 2.0]);
+        assert_eq!(lag_diff(&source, 1).unwrap(), diff(&source));
+        assert_eq!(
+            lag_diff(&[1.0, f64::NAN, 4.0], 2).unwrap().as_slice(),
+            &[3.0]
+        );
+        assert!(lag_diff(&source, 4).unwrap().is_empty());
+        assert!(
+            lag_diff(&[f64::INFINITY; 2], 1)
+                .unwrap()
+                .first()
+                .unwrap()
+                .is_nan()
+        );
+    }
+
+    /// Specifies fractional units, baseline choice, and lag alignment independently.
+    #[test]
+    fn returns_use_logs_and_fractional_units() {
+        let prices = [100, 110, 99];
+        let logs = log_return(&prices, 1).unwrap();
+        close(*logs.get(0).unwrap(), 1.1_f64.ln());
+        close(*logs.get(1).unwrap(), 0.9_f64.ln());
+        let changes = roc(&prices, 1).unwrap();
+        close(*changes.get(0).unwrap(), 0.1);
+        close(*changes.get(1).unwrap(), -0.1);
+        close(*roc(&prices, 2).unwrap().first().unwrap(), -0.01);
+        let cumulative = roi(&prices);
+        assert_eq!(cumulative.len(), prices.len());
+        assert_eq!(cumulative.first(), Some(&0.0));
+        close(*cumulative.get(1).unwrap(), 0.1);
+        close(*cumulative.last().unwrap(), -0.01);
+        assert_eq!(prices, [100, 110, 99]);
+        assert_eq!(roi(&[42]).as_slice(), &[0.0]);
+        assert!(roi(&Vec::<i32>::new()).is_empty());
+    }
+
+    /// Retains logarithm domain behavior instead of silently substituting direct ratios.
+    #[test]
+    fn returns_retain_nonpositive_and_nonfinite_results() {
+        assert!(roc(&[-1.0, -2.0], 1).unwrap().first().unwrap().is_nan());
+        assert_eq!(roc(&[1.0, 0.0], 1).unwrap().first(), Some(&-1.0));
+        assert_eq!(roc(&[0.0, 1.0], 1).unwrap().first(), Some(&f64::INFINITY));
+        assert!(roc(&[0.0, 0.0], 1).unwrap().first().unwrap().is_nan());
+        assert!(
+            roc(&[f64::INFINITY; 2], 1)
+                .unwrap()
+                .first()
+                .unwrap()
+                .is_nan()
+        );
+        assert!(
+            log_return(&[1.0, f64::NAN], 1)
+                .unwrap()
+                .first()
+                .unwrap()
+                .is_nan()
+        );
+        close(
+            *roc(&[1.0, f64::NAN, 4.0], 2).unwrap().first().unwrap(),
+            3.0,
+        );
+        assert!(roi(&[-1.0, 2.0]).iter().all(|x| x.is_nan()));
+        let zero_base = roi(&[0.0, 1.0]);
+        assert!(zero_base.first().unwrap().is_nan());
+        assert_eq!(zero_base.last(), Some(&f64::INFINITY));
+    }
 }
 
 #[cfg(test)]

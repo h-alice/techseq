@@ -12,7 +12,8 @@ use std::fmt;
 
 /// Describes a rejected sequence operation.
 ///
-/// A window needs a positive width representable as a collection size.
+/// Windows and numerical lookbacks need a positive period or lag representable
+/// as a collection size.
 /// Validation takes place before inspecting the source, including empty sources.
 ///
 /// # Examples
@@ -25,7 +26,7 @@ use std::fmt;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SequenceError {
-    /// The width is zero, negative, or cannot be converted to `usize`.
+    /// The period or lag is zero, negative, or cannot be converted to `usize`.
     InvalidPeriod,
 }
 
@@ -40,6 +41,18 @@ impl fmt::Display for SequenceError {
 }
 
 impl Error for SequenceError {}
+
+/// Validates integer periods consistently across windows and numerical kernels.
+pub(crate) fn validate_period<P: TryInto<usize>>(period: P) -> Result<usize, SequenceError> {
+    // Failed conversions include negative integers and values wider than usize.
+    let period = period
+        .try_into()
+        .map_err(|_| SequenceError::InvalidPeriod)?;
+    if period == 0 {
+        return Err(SequenceError::InvalidPeriod);
+    }
+    Ok(period)
+}
 
 /// Supplies eager transformations over a finite, contiguous sequence.
 ///
@@ -281,12 +294,7 @@ pub trait Sequence: IntoIterator {
         P: TryInto<usize>,
     {
         // Validate before calling slice::windows, which rejects a zero width.
-        let period = period
-            .try_into()
-            .map_err(|_| SequenceError::InvalidPeriod)?;
-        if period == 0 {
-            return Err(SequenceError::InvalidPeriod);
-        }
+        let period = validate_period(period)?;
         Ok(self.as_slice().windows(period).collect())
     }
 
