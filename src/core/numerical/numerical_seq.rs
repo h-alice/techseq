@@ -189,7 +189,7 @@ where
     ///
     /// - F64 conversion happens during calculation, so large integers may lose precision.
     /// - NaN propagates, negative infinity becomes zero, and positive infinity or overflow
-    /// produces infinity.
+    ///   produces infinity.
     ///
     /// # Examples
     ///
@@ -214,7 +214,7 @@ where
     /// # Notes
     /// - Sorts an owned `f64` copy and interpolates at `(len - 1) * q`.
     /// - Zero selects the minimum and one the maximum, while empty input
-    /// returns `None`.
+    ///   returns `None`.
     /// - Any NaN observation returns `Some(NaN)`.
     /// - F64 conversion happens during calculation, so large integers may lose precision.
     /// - Sorting costs `O(n log n)` time and `O(n)` extra storage.
@@ -249,7 +249,7 @@ where
     /// # Notes
     /// - F64 conversion happens during calculation, so large integers may lose precision.
     /// - Odd samples select their middle value, even samples **interpolate the middle
-    /// pair**.
+    ///   pair**.
     /// - Empty input returns `None` and NaN propagates.
     ///
     /// # See also
@@ -412,7 +412,7 @@ where
     ///
     /// # Notes
     /// - Positive finite prices give log returns, nonpositive or nonfinite endpoints
-    /// follow logarithm/subtraction rules rather than being rejected.
+    ///   follow logarithm/subtraction rules rather than being rejected.
     /// - F64 conversion happens during calculation, so large integers may lose precision.
     ///
     /// # Errors

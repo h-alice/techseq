@@ -7,7 +7,7 @@
 //! compatible numeric sequence, including borrowed windows.
 //!
 //! # See also
-//! For market-specific indicators, check [`super::technical`].
+//! For market-specific indicators, check [`crate::technical`].
 //!
 //! # Examples
 //!

@@ -65,7 +65,7 @@ fn utility_exports_and_borrowed_compositions_work() {
 /// Ensures the technical extension applies to numeric storage and borrowed windows.
 #[test]
 fn cmo_is_exposed_separately_and_composes_with_windows() {
-    use techseq::core::technical;
+    use techseq::technical;
     use techseq::{TechnicalSequenceExt, cmo};
 
     let prices = NumericSequence::new(vec![1, 2, 4, 3, 5]);
