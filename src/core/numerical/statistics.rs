@@ -113,7 +113,7 @@ where
 /// remains empty.
 ///
 /// # Notes
-/// 
+///
 /// Conversion happens before subtraction, so large integers may lose precision.
 ///
 /// # Examples
@@ -185,7 +185,7 @@ where
 ///
 /// F64 conversion happens during calculation, so large integers may lose precision.
 ///
-/// A NaN observation propagates at every order, including zero. Higher powers may 
+/// A NaN observation propagates at every order, including zero. Higher powers may
 /// overflow or underflow.
 ///
 /// # Examples
@@ -241,7 +241,7 @@ where
 ///
 /// F64 conversion happens during calculation, so large integers may lose precision.
 ///
-/// A NaN observation propagates at every order, including zero. Higher powers may 
+/// A NaN observation propagates at every order, including zero. Higher powers may
 /// overflow or underflow.
 ///
 /// # Examples
