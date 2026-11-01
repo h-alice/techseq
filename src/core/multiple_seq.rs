@@ -155,7 +155,7 @@ pub trait FieldTuple: Sized {
     /// # Notes
     /// - Empty input produces the same fixed number of empty columns.
     /// - Output allocates contiguous storage for each field instead of
-    /// borrowing strided row data.
+    ///   borrowing strided row data.
     ///
     /// # Examples
     ///
@@ -314,7 +314,7 @@ where
 /// # Notes
 /// - Inputs are consumed even on failure.
 /// - The operation allocates owned output and may use temporary
-/// column storage.
+///   column storage.
 ///
 /// # See also
 /// For named point construction, use [`zip_as`].
@@ -348,7 +348,7 @@ pub fn zip<C: ColumnTuple>(columns: C) -> Result<VecSequence<C::Fields>, MultiSe
 /// # Notes
 /// - Inputs are consumed even on failure.
 /// - The operation allocates owned output and may use temporary
-/// column storage.
+///   column storage.
 ///
 /// # Errors
 ///
