@@ -9,14 +9,15 @@
 //! # Examples
 //!
 //! ```
-//! use techseq::{BollingerSequence, MultiSequenceExt, NumericSequenceExt, Sequence};
+//! use techseq::{MultiSequenceExt, Sequence, TechnicalError, TechnicalSequenceExt};
 //!
-//! let rows: Vec<(f64, f64, f64)> = vec![(3.0, 2.0, 1.0), (4.0, 3.0, 2.0)];
-//! let bands: BollingerSequence = rows.into();
+//! let prices = [100.0, 102.0, 104.0, 106.0];
+//! let bands = prices.bollinger_bands(2, 2.0)?;
 //! let (upper, middle, lower) = bands.unzip();
-//! assert_eq!(upper.mean(), Some(3.5));
-//! assert_eq!(middle.as_slice(), &[2.0, 3.0]);
-//! assert_eq!(lower.as_slice(), &[1.0, 2.0]);
+//! assert_eq!(upper.as_slice(), &[103.0, 105.0, 107.0]);
+//! assert_eq!(middle.as_slice(), &[101.0, 103.0, 105.0]);
+//! assert_eq!(lower.as_slice(), &[99.0, 101.0, 103.0]);
+//! # Ok::<(), TechnicalError>(())
 //! ```
 
 use super::TechnicalError;
