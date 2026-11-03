@@ -9,6 +9,8 @@
 //! separately from general numerical and signal-processing calculations.
 //! [`MultiSequenceExt`] separates point rows into typed columns; [`zip`] and
 //! [`zip_as`] combine equal-length columns without silently truncating.
+//! [`AnchorSequenceExt`] creates borrowed views with distinct source identity;
+//! [`AnchoredSequence::subseq`] selects intervals closed on both sides.
 //!
 //! # Examples
 //!
@@ -44,13 +46,18 @@
 pub mod core;
 pub mod technical;
 
+pub use crate::core::anchor::{
+    Anchor, AnchorBound, AnchorError, AnchorSequenceExt, AnchoredSequence, END_OF_SEQUENCE,
+    START_OF_SEQUENCE, SequenceBoundary,
+};
 pub use crate::core::multiple_seq::{
     ColumnTuple, FieldTuple, MultiPoint, MultiSequenceError, MultiSequenceExt, zip, zip_as,
 };
 pub use crate::core::numerical::{
-    Numeric, NumericSequence, NumericSequenceExt, StatisticsError, central_moment, diff, ema, exp,
-    lag_diff, ln, log, log_return, max, mean, mean_absolute_deviation, median, min, mode, moment,
-    nth_diff, quantile, roc, roi, sd, sma, sum, var,
+    Numeric, NumericSequence, NumericSequenceExt, StatisticsError, TieBreak, argmax,
+    argmax_with_tie, argmin, argmin_with_tie, central_moment, diff, ema, exp, lag_diff, ln, log,
+    log_return, max, max_anchor, max_anchor_with_tie, mean, mean_absolute_deviation, median, min,
+    min_anchor, min_anchor_with_tie, mode, moment, nth_diff, quantile, roc, roi, sd, sma, sum, var,
 };
 pub use crate::core::sequence::{Sequence, SequenceError, VecSequence};
 pub use crate::technical::{

@@ -5,6 +5,7 @@
 //! numerical definitions separate from the pure statistical implementations.
 
 use super::statistics::{self, StatisticsError};
+use crate::core::anchor::{Anchor, AnchoredSequence};
 use crate::core::sequence::{Sequence, SequenceError, VecSequence};
 
 /// Converts a numeric observation to the representation used by calculations.
@@ -183,6 +184,70 @@ pub trait NumericSequenceExt: Sequence
 where
     Self::Element: Numeric,
 {
+    /// Locates the first smallest observation in this sequence.
+    ///
+    /// Returns a zero-based local index, preserving original numeric comparisons.
+    /// Empty input returns `None`; the first NaN takes precedence over ordinary
+    /// extrema. See [`statistics::argmin`] for the shared selection contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::NumericSequenceExt;
+    /// assert_eq!([3, 1, 1].argmin(), Some(1));
+    /// ```
+    fn argmin(&self) -> Option<usize> {
+        statistics::argmin(self)
+    }
+
+    /// Locates the smallest observation with a chosen tie policy.
+    ///
+    /// First/last ties use original numeric equality, including signed zeros.
+    /// Empty input returns `None`; NaN always selects the first NaN, independently
+    /// of the policy. See [`statistics::argmin_with_tie`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{NumericSequenceExt, TieBreak};
+    /// assert_eq!([3, 1, 1].argmin_with_tie(TieBreak::Last), Some(2));
+    /// ```
+    fn argmin_with_tie(&self, tie_break: statistics::TieBreak) -> Option<usize> {
+        statistics::argmin_with_tie(self, tie_break)
+    }
+
+    /// Locates the first largest observation in this sequence.
+    ///
+    /// Returns a zero-based local index, preserving original numeric comparisons.
+    /// Empty input returns `None`; the first NaN takes precedence over ordinary
+    /// extrema. See [`statistics::argmax`] for the shared selection contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::NumericSequenceExt;
+    /// assert_eq!([3, 1, 3].argmax(), Some(0));
+    /// ```
+    fn argmax(&self) -> Option<usize> {
+        statistics::argmax(self)
+    }
+
+    /// Locates the largest observation with a chosen tie policy.
+    ///
+    /// First/last ties use original numeric equality, including signed zeros.
+    /// Empty input returns `None`; NaN always selects the first NaN, independently
+    /// of the policy. See [`statistics::argmax_with_tie`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{NumericSequenceExt, TieBreak};
+    /// assert_eq!([3, 1, 3].argmax_with_tie(TieBreak::Last), Some(2));
+    /// ```
+    fn argmax_with_tie(&self, tie_break: statistics::TieBreak) -> Option<usize> {
+        statistics::argmax_with_tie(self, tie_break)
+    }
+
     /// Calculates the natural exponential of every observation.
     ///
     /// # Notes
@@ -806,6 +871,124 @@ where
     S: Sequence + ?Sized,
     S::Element: Numeric,
 {
+}
+
+impl<T: Numeric> AnchoredSequence<'_, T> {
+    /// Anchors the first smallest observation in a sequence view.
+    ///
+    /// Positions are local to the view they belong.
+    ///
+    /// Ties, including signed zeros, retain their first position. For choosing different
+    /// tie policy, check [`statistics::min_anchor_with_tie`].
+    ///
+    /// # Notes
+    /// - The returned handle borrows both its view and observation, and uses the same
+    ///   selection policy as [`statistics::argmin`].
+    /// - Empty input returns `None`, NaN locates the first NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{min_anchor, AnchorSequenceExt};
+    /// let values = [3, 1, 1];
+    /// let source = values.anchored();
+    /// let anchor = min_anchor(&source).unwrap();
+    /// assert_eq!(anchor.position(), 1);
+    /// assert!(anchor.belongs_to(&source));
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::min_anchor`]
+    pub fn min_anchor(&self) -> Option<Anchor<'_, T>> {
+        statistics::min_anchor(self)
+    }
+
+    /// Anchors the smallest observation using an explicit tie policy.
+    ///
+    /// Positions are local to the view they belong.
+    ///
+    /// # Notes
+    /// - The returned handle borrows both its view and observation, and uses the same
+    ///   selection policy as [`statistics::argmin_with_tie`].
+    /// - Empty input returns `None`, NaN locates the first NaN regardless of
+    ///   `tie_break` policy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{min_anchor_with_tie, AnchorSequenceExt, TieBreak};
+    /// let values = [3, 1, 1];
+    /// let source = values.anchored();
+    /// let anchor = min_anchor_with_tie(&source, TieBreak::Last).unwrap();
+    /// assert_eq!(anchor.position(), 2);
+    /// assert!(anchor.belongs_to(&source));
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::min_anchor_with_tie`]
+    pub fn min_anchor_with_tie(&self, tie_break: statistics::TieBreak) -> Option<Anchor<'_, T>> {
+        statistics::min_anchor_with_tie(self, tie_break)
+    }
+
+    /// Anchors the first largest observation in a sequence view.
+    ///
+    /// Positions are local to the view they belong.
+    ///
+    /// Ties, including signed zeros, retain their first position. For choosing different
+    /// tie policy, check [`statistics::max_anchor_with_tie`].
+    ///
+    /// # Notes
+    /// - The returned handle borrows both its view and observation, and uses the same
+    ///   selection policy as [`statistics::argmax`].
+    /// - Empty input returns `None`, NaN locates the first NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{max_anchor, AnchorSequenceExt};
+    /// let values = [3, 1, 3];
+    /// let source = values.anchored();
+    /// let anchor = max_anchor(&source).unwrap();
+    /// assert_eq!(anchor.position(), 0);
+    /// assert!(anchor.belongs_to(&source));
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::max_anchor`]
+    pub fn max_anchor(&self) -> Option<Anchor<'_, T>> {
+        statistics::max_anchor(self)
+    }
+
+    /// Anchors the largest observation using an explicit tie policy.
+    ///
+    /// Positions are local to the view they belong.
+    ///
+    /// # Notes
+    /// - The returned handle borrows both its view and observation, and uses the same
+    ///   selection policy as [`statistics::argmax_with_tie`].
+    /// - Empty input returns `None`, NaN locates the first NaN regardless of
+    ///   `tie_break` policy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{max_anchor_with_tie, AnchorSequenceExt, TieBreak};
+    /// let values = [3, 1, 3];
+    /// let source = values.anchored();
+    /// let anchor = max_anchor_with_tie(&source, TieBreak::Last).unwrap();
+    /// assert_eq!(anchor.position(), 2);
+    /// assert!(anchor.belongs_to(&source));
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::max_anchor_with_tie`]
+    pub fn max_anchor_with_tie(&self, tie_break: statistics::TieBreak) -> Option<Anchor<'_, T>> {
+        statistics::max_anchor_with_tie(self, tie_break)
+    }
 }
 
 #[cfg(test)]

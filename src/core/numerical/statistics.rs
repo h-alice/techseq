@@ -7,10 +7,251 @@
 //! Numerical extension methods delegate here so formulas have one implementation.
 
 use super::numerical_seq::Numeric;
+use crate::core::anchor::{Anchor, AnchoredSequence};
 use crate::core::sequence::{Sequence, SequenceError, VecSequence, validate_period};
 use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
+
+/// Selects which observation to choose while multiple observations tie.
+///
+/// This policy changes only ties between comparable observations. A NaN always
+/// selects the first NaN, independently of the tie policy.
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{argmax_with_tie, TieBreak};
+/// assert_eq!(argmax_with_tie(&[3, 1, 3], TieBreak::Last), Some(2));
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum TieBreak {
+    /// Selects the earliest equal observation, matching ordinary min/max.
+    #[default]
+    First,
+    /// Selects the most recent equal observation.
+    Last,
+}
+
+/// Locates the first smallest observation.
+///
+/// Returns a zero-based position local to the supplied sequence.
+/// 
+/// Ties, including signed zeros, retain their first position. For choosing different
+/// tie policy, check [`argmin_with_tie`].
+///
+/// # Notes
+///
+/// - Empty input returns `None`, any NaN selects the first NaN, matching the value
+///   returned by [`min`].
+/// - The scan is O(n).
+///
+/// # Examples
+///
+/// ```
+/// use techseq::argmin;
+/// assert_eq!(argmin(&[2, 1, 1]), Some(1));
+/// assert_eq!(argmin(&[1.0, f64::NAN, 2.0]), Some(1));
+/// assert_eq!(argmin(&[] as &[i32; 0]), None);
+/// ```
+pub fn argmin<S>(sequence: &S) -> Option<usize>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    argmin_with_tie(sequence, TieBreak::First)
+}
+
+/// Locates the smallest observation using an explicit tie policy.
+///
+/// Returns a zero-based position local to the supplied sequence.
+///
+/// # Notes
+///
+/// - Empty input returns `None`, any NaN selects the first NaN regardless of
+///   `tie_break` policy.
+/// - The scan is O(n).
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{argmin_with_tie, TieBreak};
+/// assert_eq!(argmin_with_tie(&[2, 1, 1], TieBreak::First), Some(1));
+/// assert_eq!(argmin_with_tie(&[2, 1, 1], TieBreak::Last), Some(2));
+/// ```
+pub fn argmin_with_tie<S>(sequence: &S, tie_break: TieBreak) -> Option<usize>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    extremum_index(sequence.as_slice(), Ordering::Less, tie_break)
+}
+
+/// Locates the first largest observation.
+///
+/// Returns a zero-based position local to the supplied sequence.
+/// 
+/// Ties, including signed zeros, retain their first position. For choosing different
+/// tie policy, check [`argmax_with_tie`].
+///
+/// # Notes
+///
+/// - Empty input returns `None`, any NaN selects the first NaN, matching the value
+///   returned by [`max`].
+/// - The scan is O(n).
+///
+/// # Examples
+///
+/// ```
+/// use techseq::argmax;
+/// assert_eq!(argmax(&[3, 1, 3]), Some(0));
+/// assert_eq!(argmax(&[1.0, f64::NAN, 2.0]), Some(1));
+/// assert_eq!(argmax(&[] as &[i32; 0]), None);
+/// ```
+pub fn argmax<S>(sequence: &S) -> Option<usize>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    argmax_with_tie(sequence, TieBreak::First)
+}
+
+
+/// Locates the largest observation using an explicit tie policy.
+///
+/// Returns a zero-based position local to the supplied sequence.
+///
+/// # Notes
+///
+/// - Empty input returns `None`, any NaN selects the first NaN regardless of
+///   `tie_break` policy.
+/// - The scan is O(n).
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{argmax_with_tie, TieBreak};
+/// assert_eq!(argmax_with_tie(&[3, 1, 3], TieBreak::First), Some(0));
+/// assert_eq!(argmax_with_tie(&[3, 1, 3], TieBreak::Last), Some(2));
+/// ```
+pub fn argmax_with_tie<S>(sequence: &S, tie_break: TieBreak) -> Option<usize>
+where
+    S: Sequence + ?Sized,
+    S::Element: Numeric,
+{
+    extremum_index(sequence.as_slice(), Ordering::Greater, tie_break)
+}
+
+
+/// Anchors the first smallest observation in a sequence view.
+///
+/// Positions are local to the view they belong.
+/// 
+/// Ties, including signed zeros, retain their first position. For choosing different
+/// tie policy, check [`min_anchor_with_tie`].
+///
+/// # Notes
+/// - The returned handle borrows both its view and observation, and uses the same
+///   selection policy as [`argmin`].
+/// - Empty input returns `None`, NaN locates the first NaN. 
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{min_anchor, AnchorSequenceExt};
+/// let values = [3, 1, 1];
+/// let source = values.anchored();
+/// let anchor = min_anchor(&source).unwrap();
+/// assert_eq!(anchor.position(), 1);
+/// assert!(anchor.belongs_to(&source));
+/// ```
+pub fn min_anchor<'view, T: Numeric>(
+    source: &'view AnchoredSequence<'_, T>,
+) -> Option<Anchor<'view, T>> {
+    source.anchor_at(argmin(source)?)
+}
+
+/// Anchors the smallest observation using an explicit tie policy.
+///
+/// Positions are local to the view they belong.
+///
+/// # Notes
+/// - The returned handle borrows both its view and observation, and uses the same
+///   selection policy as [`argmin_with_tie`].
+/// - Empty input returns `None`, NaN locates the first NaN regardless of
+///   `tie_break` policy. 
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{min_anchor_with_tie, AnchorSequenceExt, TieBreak};
+/// let values = [3, 1, 1];
+/// let source = values.anchored();
+/// let anchor = min_anchor_with_tie(&source, TieBreak::Last).unwrap();
+/// assert_eq!(anchor.position(), 2);
+/// assert!(anchor.belongs_to(&source));
+/// ```
+pub fn min_anchor_with_tie<'view, T: Numeric>(
+    source: &'view AnchoredSequence<'_, T>,
+    tie_break: TieBreak,
+) -> Option<Anchor<'view, T>> {
+    source.anchor_at(argmin_with_tie(source, tie_break)?)
+}
+
+/// Anchors the first largest observation in a sequence view.
+///
+/// Positions are local to the view they belong.
+/// 
+/// Ties, including signed zeros, retain their first position. For choosing different
+/// tie policy, check [`max_anchor_with_tie`].
+///
+/// # Notes
+/// - The returned handle borrows both its view and observation, and uses the same
+///   selection policy as [`argmax`].
+/// - Empty input returns `None`, NaN locates the first NaN. 
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{max_anchor, AnchorSequenceExt};
+/// let values = [3, 1, 3];
+/// let source = values.anchored();
+/// let anchor = max_anchor(&source).unwrap();
+/// assert_eq!(anchor.position(), 0);
+/// assert!(anchor.belongs_to(&source));
+/// ```
+pub fn max_anchor<'view, T: Numeric>(
+    source: &'view AnchoredSequence<'_, T>,
+) -> Option<Anchor<'view, T>> {
+    source.anchor_at(argmax(source)?)
+}
+
+/// Anchors the largest observation using an explicit tie policy.
+///
+/// Positions are local to the view they belong.
+///
+/// # Notes
+/// - The returned handle borrows both its view and observation, and uses the same
+///   selection policy as [`argmax_with_tie`].
+/// - Empty input returns `None`, NaN locates the first NaN regardless of
+///   `tie_break` policy. 
+///
+/// # Examples
+///
+/// ```
+/// use techseq::{max_anchor_with_tie, AnchorSequenceExt, TieBreak};
+/// let values = [3, 1, 3];
+/// let source = values.anchored();
+/// let anchor = max_anchor_with_tie(&source, TieBreak::Last).unwrap();
+/// assert_eq!(anchor.position(), 2);
+/// assert!(anchor.belongs_to(&source));
+/// ```
+pub fn max_anchor_with_tie<'view, T: Numeric>(
+    source: &'view AnchoredSequence<'_, T>,
+    tie_break: TieBreak,
+) -> Option<Anchor<'view, T>> {
+    source.anchor_at(argmax_with_tie(source, tie_break)?)
+}
 
 /// Describes invalid configuration for a statistical calculation.
 ///
@@ -837,15 +1078,28 @@ where
 
 /// Finds an extremum while preserving original comparisons and NaN values.
 fn extremum<T: Numeric>(values: &[T], direction: Ordering) -> Option<T> {
-    let mut result = *values.first()?;
-    for value in values.iter().copied() {
+    extremum_index(values, direction, TieBreak::First).map(|index| values[index])
+}
+
+/// Locates extrema in the original type with consistent NaN and tie behavior.
+fn extremum_index<T: Numeric>(
+    values: &[T],
+    direction: Ordering,
+    tie_break: TieBreak,
+) -> Option<usize> {
+    values.first()?;
+    let mut result = 0;
+    for (index, value) in values.iter().copied().enumerate() {
         // Floating-point comparisons alone could silently skip a later NaN.
         if value.to_f64().is_nan() {
-            return Some(value);
+            return Some(index);
         }
         // Compare T directly: converting large integers to f64 can erase order.
-        if value.partial_cmp(&result) == Some(direction) {
-            result = value;
+        let ordering = value.partial_cmp(&values[result]);
+        if ordering == Some(direction)
+            || (ordering == Some(Ordering::Equal) && tie_break == TieBreak::Last)
+        {
+            result = index;
         }
     }
     Some(result)

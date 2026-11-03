@@ -24,7 +24,8 @@ pub mod statistics;
 
 pub use numerical_seq::{Numeric, NumericSequence, NumericSequenceExt};
 pub use statistics::{
-    StatisticsError, central_moment, diff, ema, exp, lag_diff, ln, log, log_return, max, mean,
-    mean_absolute_deviation, median, min, mode, moment, nth_diff, quantile, roc, roi, sd, sma, sum,
-    var,
+    StatisticsError, TieBreak, argmax, argmax_with_tie, argmin, argmin_with_tie, central_moment,
+    diff, ema, exp, lag_diff, ln, log, log_return, max, max_anchor, max_anchor_with_tie, mean,
+    mean_absolute_deviation, median, min, min_anchor, min_anchor_with_tie, mode, moment, nth_diff,
+    quantile, roc, roi, sd, sma, sum, var,
 };

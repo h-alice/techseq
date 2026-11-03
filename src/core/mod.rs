@@ -5,7 +5,10 @@
 //! and statistical calculations that also work on borrowed sliding windows.
 //! [`crate::technical`] adds market-specific indicators through its own extension trait.
 //! [`multiple_seq`] separates typed point rows into columns and checks column zips.
+//! [`anchor`] adds opt-in source identity and closed subsequence selection without
+//! changing sequence storage. Numerical location helpers build on that layer.
 
+pub mod anchor;
 pub mod multiple_seq;
 pub mod numerical;
 pub mod sequence;
