@@ -3,11 +3,14 @@
 //! [`AnchorSequenceExt::anchored`] creates an [`AnchoredSequence<T>`] without
 //! copying data. Each view has its own identity, even when two views borrow the
 //! same slice.
-//! 
+//!
 //! An [`Anchor<T>`] identifies one observed value in that view, universal boundary
 //! selectors also allow selecting empty or entire sequences.
 //!
 //! Positions are local to the view, without timestamp or parent-view translation.
+//! Anchors and numerical arg-extrema locate selected observations. They do not
+//! detect peaks/valleys, deduplicate rolling extremes, suppress nearby candidates
+//! or record when an event becomes confirmed; those require separate algorithms.
 //!
 //! # Examples
 //!
@@ -29,7 +32,7 @@ use std::{error::Error, fmt, ptr};
 /// Endpoints must belong to the receiving anchored view and occur in source
 /// order.
 ///
-/// The source sequence tracking uses explicitly stored tracker, 
+/// The source sequence tracking uses explicitly stored tracker,
 /// equal values or shared backing data do not establish membership.
 ///
 /// # Examples
@@ -150,7 +153,7 @@ impl<'a, T> Anchor<'a, T> {
     ///
     /// # Notes
     /// - Membership uses view identity, so separately anchoring the same data does
-    /// not make the resulting anchors interchangeable.
+    ///   not make the resulting anchors interchangeable.
     ///
     /// # Examples
     ///
@@ -350,8 +353,8 @@ impl<T> AnchoredSequence<'_, T> {
     /// # Errors
     ///
     /// - [`AnchorError::SourceMismatch`] if either concrete endpoint belongs
-    /// to another view, even one borrowing the same data. Membership is checked
-    /// before ordering.
+    ///   to another view, even one borrowing the same data. Membership is checked
+    ///   before ordering.
     /// - [`AnchorError::ReversedBounds`] if the resolved start exceeds the end.
     ///
     /// # Examples

@@ -36,7 +36,7 @@ pub enum TieBreak {
 /// Locates the first smallest observation.
 ///
 /// Returns a zero-based position local to the supplied sequence.
-/// 
+///
 /// Ties, including signed zeros, retain their first position. For choosing different
 /// tie policy, check [`argmin_with_tie`].
 ///
@@ -90,7 +90,7 @@ where
 /// Locates the first largest observation.
 ///
 /// Returns a zero-based position local to the supplied sequence.
-/// 
+///
 /// Ties, including signed zeros, retain their first position. For choosing different
 /// tie policy, check [`argmax_with_tie`].
 ///
@@ -115,7 +115,6 @@ where
 {
     argmax_with_tie(sequence, TieBreak::First)
 }
-
 
 /// Locates the largest observation using an explicit tie policy.
 ///
@@ -142,18 +141,17 @@ where
     extremum_index(sequence.as_slice(), Ordering::Greater, tie_break)
 }
 
-
 /// Anchors the first smallest observation in a sequence view.
 ///
 /// Positions are local to the view they belong.
-/// 
+///
 /// Ties, including signed zeros, retain their first position. For choosing different
 /// tie policy, check [`min_anchor_with_tie`].
 ///
 /// # Notes
 /// - The returned handle borrows both its view and observation, and uses the same
 ///   selection policy as [`argmin`].
-/// - Empty input returns `None`, NaN locates the first NaN. 
+/// - Empty input returns `None`, NaN locates the first NaN.
 ///
 /// # Examples
 ///
@@ -179,7 +177,7 @@ pub fn min_anchor<'view, T: Numeric>(
 /// - The returned handle borrows both its view and observation, and uses the same
 ///   selection policy as [`argmin_with_tie`].
 /// - Empty input returns `None`, NaN locates the first NaN regardless of
-///   `tie_break` policy. 
+///   `tie_break` policy.
 ///
 /// # Examples
 ///
@@ -201,14 +199,14 @@ pub fn min_anchor_with_tie<'view, T: Numeric>(
 /// Anchors the first largest observation in a sequence view.
 ///
 /// Positions are local to the view they belong.
-/// 
+///
 /// Ties, including signed zeros, retain their first position. For choosing different
 /// tie policy, check [`max_anchor_with_tie`].
 ///
 /// # Notes
 /// - The returned handle borrows both its view and observation, and uses the same
 ///   selection policy as [`argmax`].
-/// - Empty input returns `None`, NaN locates the first NaN. 
+/// - Empty input returns `None`, NaN locates the first NaN.
 ///
 /// # Examples
 ///
@@ -234,7 +232,7 @@ pub fn max_anchor<'view, T: Numeric>(
 /// - The returned handle borrows both its view and observation, and uses the same
 ///   selection policy as [`argmax_with_tie`].
 /// - Empty input returns `None`, NaN locates the first NaN regardless of
-///   `tie_break` policy. 
+///   `tie_break` policy.
 ///
 /// # Examples
 ///
