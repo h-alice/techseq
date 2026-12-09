@@ -6,9 +6,6 @@
 //! Import [`NumericSequenceExt`] to call the same calculations as methods on any
 //! compatible numeric sequence, including borrowed windows.
 //!
-//! # See also
-//! For market-specific indicators, check [`crate::technical`].
-//!
 //! # Examples
 //!
 //! ```
@@ -18,6 +15,11 @@
 //! assert_eq!(mean(&values), Some(2.0));
 //! assert_eq!(values.var(), Some(2.0 / 3.0));
 //! ```
+
+#![cfg_attr(
+    feature = "technical",
+    doc = "\nFor market-specific indicators, see [`crate::technical`]."
+)]
 
 pub mod numerical_seq;
 pub mod statistics;

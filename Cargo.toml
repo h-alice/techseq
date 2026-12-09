@@ -3,4 +3,10 @@ name = "techseq"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["technical"]
+core = ["dep:chrono"]
+technical = ["core"]
+
 [dependencies]
+chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }

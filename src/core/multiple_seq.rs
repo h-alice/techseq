@@ -105,9 +105,9 @@ pub trait MultiPoint: Sized {
     /// # Examples
     ///
     /// ```
-    /// use techseq::{BollingerPoint, MultiPoint};
-    /// let fields = BollingerPoint { upper: 3.0, middle: 2.0, lower: 1.0 }.into_fields();
-    /// assert_eq!(fields, (3.0, 2.0, 1.0));
+    /// use techseq::MultiPoint;
+    /// let fields = (7, String::from("seven")).into_fields();
+    /// assert_eq!(fields, (7, String::from("seven")));
     /// ```
     fn into_fields(self) -> Self::Fields;
 
@@ -119,9 +119,10 @@ pub trait MultiPoint: Sized {
     /// # Examples
     ///
     /// ```
-    /// use techseq::{BollingerPoint, MultiPoint};
-    /// let point = BollingerPoint::from_fields((3.0, 2.0, 1.0));
-    /// assert_eq!(point.middle, 2.0);
+    /// use techseq::{MultiPoint, TimedValue, UtcTimestamp};
+    /// let timestamp = UtcTimestamp::from_timestamp_secs(10).unwrap();
+    /// let point = TimedValue::from_fields((timestamp, true));
+    /// assert_eq!((point.timestamp, point.value), (timestamp, true));
     /// ```
     fn from_fields(fields: Self::Fields) -> Self;
 }
@@ -358,20 +359,21 @@ pub fn zip<C: ColumnTuple>(columns: C) -> Result<VecSequence<C::Fields>, MultiSe
 /// # Examples
 ///
 /// ```
-/// use techseq::{zip_as, BollingerSequence, MultiSequenceExt, Sequence};
-/// let bands: BollingerSequence = zip_as(([3.0, 4.0], [2.0, 3.0], [1.0, 2.0]))?;
-/// let (upper, middle, lower) = bands.unzip();
-/// assert_eq!(upper.as_slice(), &[3.0, 4.0]);
-/// assert_eq!(middle.as_slice(), &[2.0, 3.0]);
-/// assert_eq!(lower.as_slice(), &[1.0, 2.0]);
+/// use techseq::{zip_as, MultiSequenceExt, Sequence, TimedValue, UtcTimestamp};
+/// let times = [1, 2].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+/// let rows = zip_as::<TimedValue<bool>, _>((times, [true, false]))?;
+/// let (timestamps, values) = rows.unzip();
+/// assert_eq!(timestamps.as_slice(), &times);
+/// assert_eq!(values.as_slice(), &[true, false]);
 /// # Ok::<(), techseq::MultiSequenceError>(())
 /// ```
 ///
 /// Field types must match the named point exactly:
 ///
 /// ```compile_fail
-/// use techseq::{zip_as, BollingerSequence};
-/// let _: BollingerSequence = zip_as(([3.0], ["middle"], [1.0])).unwrap();
+/// use techseq::{zip_as, TimedValue, UtcTimestamp};
+/// let timestamp = UtcTimestamp::from_timestamp_secs(1).unwrap();
+/// let _ = zip_as::<TimedValue<bool>, _>(([timestamp], ["not a bool"]));
 /// ```
 pub fn zip_as<P, C>(columns: C) -> Result<VecSequence<P>, MultiSequenceError>
 where
