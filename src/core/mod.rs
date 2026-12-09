@@ -12,3 +12,8 @@ pub mod anchor;
 pub mod multiple_seq;
 pub mod numerical;
 pub mod sequence;
+
+/// Validated candle data and field projections.
+pub mod candle;
+/// Generic UTC-dated sequences and exact clock alignment.
+pub mod time;
