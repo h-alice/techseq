@@ -38,6 +38,10 @@ where
     let mid = sorted.len() / 2;
     let lower = &sorted[..mid];
     let upper = &sorted[mid + sorted.len() % 2..];
+    #[expect(
+        clippy::expect_used,
+        reason = "empty median is checked had handled before"
+    )]
     Some((median(&upper).expect("nonempty half") - median(&lower).expect("nonempty half")) / 2.0)
 }
 
@@ -70,6 +74,10 @@ where
     P: TryInto<usize>,
 {
     let period = minimum_period(period, 4)?;
+    #[expect(
+        clippy::expect_used,
+        reason = "sequence smaller than 4 is excluded before"
+    )]
     Ok(sequence
         .window(period)?
         .apply(|w| cauchy_iqr_scale(w).expect("at least four observations")))

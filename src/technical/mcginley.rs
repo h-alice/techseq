@@ -86,6 +86,11 @@ where
     if period > sequence.len() {
         return Ok(vec![].into());
     }
+
+    #[expect(
+        clippy::expect_used,
+        reason = "period have been verified before"
+    )]
     let mut current =
         mean(&sequence.as_slice()[..period].as_ref()).expect("complete positive seed");
     let mut out = Vec::with_capacity(sequence.len() - period + 1);
@@ -146,6 +151,10 @@ where
     S::Element: Numeric,
     P: TryInto<usize>,
 {
+    #[expect(
+        clippy::expect_used,
+        reason = "period is validated in mcginley_cci_with_spread"
+    )]
     mcginley_cci_with_spread(sequence, period, constant, |w| {
         mean_absolute_deviation(&w).expect("nonempty window")
     })
@@ -251,6 +260,10 @@ where
     S::Element: Numeric,
     P: TryInto<usize>,
 {
+    #[expect(
+        clippy::expect_used,
+        reason = "period is validated in mcginley_bands_with_spread"
+    )]
     mcginley_bands_with_spread(sequence, period, multiplier, |w| {
         sd(&w).expect("nonempty window")
     })

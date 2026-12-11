@@ -7,7 +7,7 @@ use super::macd::center_periods;
 use super::smoothing::validate_model;
 use super::{CenterModel, TechnicalError, equal_lengths, minimum_period, moving_center, rma};
 use crate::core::sequence::validate_period;
-use crate::{MultiPoint, Numeric, Sequence, VecSequence, ema, max, min};
+use crate::{MultiPoint, Numeric, Sequence, SequenceError, VecSequence, ema, max, min};
 
 type Output<T> = Result<VecSequence<T>, TechnicalError>;
 
@@ -54,20 +54,35 @@ fn true_range_value(high: f64, low: f64, previous: Option<f64>) -> f64 {
     }
 }
 
+/// Yields the highest high and lowest low for each complete aligned window.
+///
+/// Callers check that the columns have equal lengths. Extrema are compared
+/// before conversion to `f64`. An oversized period yields no pairs.
+///
+/// # Errors
+///
+/// Returns [`SequenceError::InvalidPeriod`] for a zero period.
 fn bounds(
     high: &(impl Sequence<Element: Numeric> + ?Sized),
     low: &(impl Sequence<Element: Numeric> + ?Sized),
     period: usize,
-) -> impl Iterator<Item = (f64, f64)> {
-    high.as_slice()
+) -> Result<impl Iterator<Item = (f64, f64)>, SequenceError> {
+    let period = validate_period(period)?;
+    #[expect(
+        clippy::expect_used,
+        reason = "window size has been validated"
+    )]
+    let pairs = high
+        .as_slice()
         .windows(period)
         .zip(low.as_slice().windows(period))
         .map(|(h, l)| {
             (
-                max(&h).expect("complete window").to_f64(),
-                min(&l).expect("complete window").to_f64(),
+                max(&h).expect("complete high window is nonempty").to_f64(),
+                min(&l).expect("complete low window is nonempty").to_f64(),
             )
-        })
+        });
+    Ok(pairs)
 }
 
 /// Tracks the active side of a trend indicator.
@@ -116,7 +131,7 @@ pub fn donchian_channels(
 ) -> Output<DonchianPoint> {
     let period = validate_period(period)?;
     equal_lengths(&[high.len(), low.len()])?;
-    Ok(bounds(high, low, period)
+    Ok(bounds(high, low, period)?
         .map(|(upper, lower)| DonchianPoint {
             upper,
             middle: midpoint(upper, lower),
@@ -351,10 +366,10 @@ pub fn ichimoku_cloud(
         .ok_or(crate::SequenceError::InvalidPeriod)?;
     equal_lengths(&[high.len(), low.len(), close.len()])?;
     let start = conversion.max(base).max(span_b);
-    let rows = bounds(high, low, conversion)
+    let rows = bounds(high, low, conversion)?
         .skip(start - conversion)
-        .zip(bounds(high, low, base).skip(start - base))
-        .zip(bounds(high, low, span_b).skip(start - span_b))
+        .zip(bounds(high, low, base)?.skip(start - base))
+        .zip(bounds(high, low, span_b)?.skip(start - span_b))
         .zip(numbers(close).skip(start - 1))
         .map(|((((ch, cl), (bh, bl)), (sh, sl)), chikou)| {
             let conversion = midpoint(ch, cl);
@@ -1125,12 +1140,17 @@ pub fn volatility_system(
         TrendDirection::Down
     };
     let closes = &close.as_slice()[..period];
+
+    #[expect(
+        clippy::expect_used,
+        reason = "the first ATR requires a complete seed and the period is at least two"
+    )]
     let mut extreme = if direction == TrendDirection::Up {
         max(&closes)
     } else {
         min(&closes)
     }
-    .expect("complete seed")
+    .expect("complete ATR close window is nonempty")
     .to_f64();
     let candidate = |direction, extreme, range| {
         if direction == TrendDirection::Up {
@@ -1172,4 +1192,54 @@ pub fn volatility_system(
         rows.push(VolatilityStopPoint { stop, direction });
     }
     Ok(rows.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_validates_width_before_creating_windows() -> Result<(), SequenceError> {
+        let high = [8, 9, 7];
+        let low = [2, 4, 3];
+        assert!(matches!(
+            bounds(&high, &low, 0),
+            Err(SequenceError::InvalidPeriod)
+        ));
+        assert_eq!(
+            bounds(&high, &low, 2)?.collect::<Vec<_>>(),
+            [(9.0, 2.0), (9.0, 3.0)]
+        );
+        assert_eq!(bounds(&high, &low, usize::MAX)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn donchian_and_ichimoku_validate_inputs_before_warmup() -> Result<(), TechnicalError> {
+        let high = [8, 9];
+        let low = [2, 4];
+        let close = [6, 7];
+        let invalid_period = Err(TechnicalError::Sequence(SequenceError::InvalidPeriod));
+        assert_eq!(donchian_channels(&high, &[2], 0), invalid_period);
+        assert!(matches!(
+            donchian_channels(&high, &[2], usize::MAX),
+            Err(TechnicalError::Columns(_))
+        ));
+        assert!(donchian_channels(&high, &low, usize::MAX)?.is_empty());
+
+        for (conversion, base, span_b) in [(0, 1, 1), (1, 0, 1), (1, 1, 0)] {
+            assert_eq!(
+                ichimoku_cloud(&high, &low, &[6], conversion, base, span_b, 0),
+                Err(TechnicalError::Sequence(SequenceError::InvalidPeriod))
+            );
+        }
+        assert!(matches!(
+            ichimoku_cloud(&high, &low, &[6], 1, usize::MAX, 2, 0),
+            Err(TechnicalError::Columns(_))
+        ));
+        let cloud = ichimoku_cloud(&high, &low, &close, 1, usize::MAX, 2, 1)?;
+        assert!(cloud.rows.is_empty());
+        assert_eq!(cloud.shifts, [0, 0, 1, 1, -1]);
+        Ok(())
+    }
 }

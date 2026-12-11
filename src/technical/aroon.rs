@@ -4,27 +4,37 @@
 //! p-1. These normalized values are not observed-value anchors or pivot events.
 
 use super::{AroonPoint, AroonSequence, TechnicalError, equal_lengths, minimum_period};
-use crate::{Numeric, NumericSequenceExt, Sequence, TieBreak, VecSequence};
+use crate::{Numeric, NumericSequenceExt, Sequence, SequenceError, TieBreak, VecSequence};
 
-fn recency<S: Sequence + ?Sized>(sequence: &S, period: usize, maximum: bool) -> VecSequence<f64>
+/// Scores the most recent extremum in each complete window.
+///
+/// The caller validates that `period` is at least two before scoring.
+fn recency<S: Sequence + ?Sized>(
+    sequence: &S,
+    period: usize,
+    maximum: bool,
+) -> Result<VecSequence<f64>, SequenceError>
 where
     S::Element: Numeric,
 {
-    sequence
-        .window(period)
-        .expect("validated period")
-        .apply(|window| {
-            // Arg-extrema locate NaN; that position must not become false recency.
-            if window.iter().any(|x| x.to_f64().is_nan()) {
-                return f64::NAN;
-            }
-            let index = if maximum {
-                window.argmax_with_tie(TieBreak::Last)
-            } else {
-                window.argmin_with_tie(TieBreak::Last)
-            };
-            100.0 * (index.expect("nonempty window") as f64 / (period - 1) as f64)
-        })
+    let windows = sequence.window(period)?;
+    Ok(windows.apply(|window| {
+        // Arg-extrema locate NaN; that position must not become false recency.
+        if window.iter().any(|x| x.to_f64().is_nan()) {
+            return f64::NAN;
+        }
+        let index = if maximum {
+            window.argmax_with_tie(TieBreak::Last)
+        } else {
+            window.argmin_with_tie(TieBreak::Last)
+        };
+        #[expect(
+            clippy::expect_used,
+            reason = "a complete window with a validated period of at least two has an extremum index"
+        )]
+        let index = index.expect("complete Aroon window is nonempty");
+        100.0 * (index as f64 / (period - 1) as f64)
+    }))
 }
 
 /// Calculates the recency of each window's most recent maximum.
@@ -53,7 +63,7 @@ where
     S::Element: Numeric,
     P: TryInto<usize>,
 {
-    Ok(recency(highs, minimum_period(period, 2)?, true))
+    recency(highs, minimum_period(period, 2)?, true).map_err(TechnicalError::from)
 }
 
 /// Calculates the recency of each window's most recent minimum.
@@ -82,7 +92,7 @@ where
     S::Element: Numeric,
     P: TryInto<usize>,
 {
-    Ok(recency(lows, minimum_period(period, 2)?, false))
+    recency(lows, minimum_period(period, 2)?, false).map_err(TechnicalError::from)
 }
 
 /// Calculates aligned Aroon up, down and oscillator rows.
@@ -118,8 +128,8 @@ where
 {
     let period = minimum_period(period, 2)?;
     equal_lengths(&[highs.len(), lows.len()])?;
-    let up = recency(highs, period, true);
-    let down = recency(lows, period, false);
+    let up = recency(highs, period, true)?;
+    let down = recency(lows, period, false)?;
     // Both centers share validated input lengths, period and source endpoints.
     Ok(up
         .into_iter()
@@ -130,4 +140,45 @@ where
             oscillator: up - down,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aroon_propagates_window_errors_after_period_validation() {
+        struct RejectsWindows([i32; 2]);
+
+        impl IntoIterator for RejectsWindows {
+            type Item = i32;
+            type IntoIter = std::array::IntoIter<i32, 2>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                self.0.into_iter()
+            }
+        }
+
+        impl Sequence for RejectsWindows {
+            type Element = i32;
+
+            fn as_slice(&self) -> &[i32] {
+                &self.0
+            }
+
+            fn window<P: TryInto<usize>>(
+                &self,
+                _period: P,
+            ) -> Result<VecSequence<&[i32]>, SequenceError> {
+                Err(SequenceError::InvalidPeriod)
+            }
+        }
+
+        let input = RejectsWindows([1, 2]);
+        let error = TechnicalError::Sequence(SequenceError::InvalidPeriod);
+        assert_eq!(aroon_up(&input, 2), Err(error));
+        assert_eq!(aroon_down(&input, 2), Err(error));
+        assert_eq!(aroon(&input, &[1, 2], 2), Err(error));
+        assert_eq!(aroon(&[1, 2], &input, 2), Err(error));
+    }
 }
