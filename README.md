@@ -89,6 +89,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 ```
 
+## Contributing
+
+All contributions are welcome! Before opening a pull request, please make sure your changes pass the format and lint checks.
+
+Run `cargo fmt` and `cargo clippy` to ensure your code matches the project's style, and make sure all potential panic has been resolved or documented.
+
+
 
 ## Acknowledgments
 Portions of this codebase were generated with the assistance of **GPT-6.2 Sol**. The human developers maintain full authorship and have conducted rigorous testing, refactoring, and validation of the final codebase.
