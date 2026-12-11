@@ -212,13 +212,24 @@ impl<P: Numeric, V: Numeric> CandleSeries<P, V> {
         Ok(Self { rows })
     }
 
+    /// Projects one value per bar onto the full candle clock.
     fn project<T>(&self, field: impl FnMut(&Candle<P, V>) -> T) -> TimeSeries<T> {
+        // apply yields one value per bar, and attach reads the same bars' clock.
+        // This function is not fallable, since these failure cases have been eliminated.
+        // Case 1: start is 0 and cannot greater than source length.
+        // Case 2, 3: the values to attach is transformed self.
+        // TODO: Discuss if there's a more general way to handle projection.
+        #[expect(
+            clippy::expect_used,
+            reason = "a transformation preserves length cannot fail here."
+        )]
         self.attach(0, self.apply(field))
             .expect("one projection per source bar")
     }
 }
 
 impl<P, V> CandleSeries<P, V> {
+    /// Attaches owned results to consecutive candle timestamps.
     pub(crate) fn attach<T, S>(&self, start: usize, values: S) -> Result<TimeSeries<T>, TimeError>
     where
         S: Sequence<Element = T> + IntoIterator<Item = T>,

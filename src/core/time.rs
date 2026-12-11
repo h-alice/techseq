@@ -1,6 +1,10 @@
 //! Stores contiguous observations on strictly increasing UTC clocks.
 
-use crate::{MultiPoint, MultiSequenceError, Numeric, NumericSequence, Sequence, VecSequence};
+use super::numerical::statistics;
+use super::sequence::validate_period;
+use crate::{
+    MultiPoint, MultiSequenceError, Numeric, NumericSequence, Sequence, SequenceError, VecSequence,
+};
 
 /// Identifies a UTC instant at Chrono's native precision.
 pub type UtcTimestamp = chrono::DateTime<chrono::Utc>;
@@ -310,6 +314,13 @@ impl<T> TimeSeries<T> {
     }
 }
 
+/// Pairs owned values with a consecutive slice of an existing clock.
+///
+/// # Errors
+///
+/// Returns [`TimeError::ResultRange`] if the requested range falls outside the
+/// declared clock length, the clock iterator ends before all values can be paired,
+/// or the owning iterator yields a different number of values than the sequence length.
 pub(super) fn attach<T, S>(
     timestamps: impl Iterator<Item = UtcTimestamp>,
     source_len: usize,
@@ -320,6 +331,8 @@ where
     S: Sequence<Element = T> + IntoIterator<Item = T>,
 {
     let length = values.len();
+
+    // Prepare error in case needed
     let error = TimeError::ResultRange { start, length };
     if start > source_len || length > source_len - start {
         return Err(error);
@@ -341,8 +354,10 @@ where
 impl<T: Numeric> TimeSeries<T> {
     /// Copies numeric payloads into a contiguous numerical sequence.
     ///
-    /// Use numerical extensions on this projection and attach shortened
-    /// results at their source endpoints with [`Self::with_values_at`].
+    /// If client want to use numerical extensions on this projection, for
+    /// calculations such as scalar reductions. Attach custom results
+    /// with [`Self::with_values_at`].
+    ///
     ///
     /// # Examples
     ///
@@ -354,6 +369,281 @@ impl<T: Numeric> TimeSeries<T> {
     /// ```
     pub fn values(&self) -> NumericSequence<T> {
         self.iter().map(|row| row.value).collect()
+    }
+
+    /// Calculates the natural logarithm of every observation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30, 31].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let series = TimeSeries::from_columns(times, [1, 4, 0, -1])?;
+    /// let logged = series.ln();
+    /// assert_eq!(logged.timestamps().as_slice(), &times);
+    /// let values = logged.values();
+    /// assert_eq!(values.get(0), Some(&0.0));
+    /// assert!((values.get(1).unwrap() - 4.0_f64.ln()).abs() < 1e-12);
+    /// assert_eq!(values.get(2), Some(&f64::NEG_INFINITY));
+    /// assert!(values.get(3).unwrap().is_nan());
+    /// # Ok::<(), techseq::TimeError>(())
+    /// ```
+    /// # See also
+    ///
+    /// - [`statistics::ln`]
+    pub fn ln(&self) -> TimeSeries<f64> {
+        self.map_values(|value| value.to_f64().ln())
+    }
+
+    /// Calculates a trailing simple moving average on the source clock.
+    ///
+    /// Uses [`statistics::sma`] and timestamps each complete window at its
+    /// final observation, starting at index `period - 1`.
+    ///
+    /// Insufficient history yields an empty series.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for a zero, negative, or
+    /// unrepresentable period, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [2, 4, 8])?;
+    /// let averages = closes.sma(2)?;
+    /// assert_eq!(averages.timestamps().as_slice(), &times[1..]);
+    /// assert_eq!(averages.values().as_slice(), &[3.0, 6.0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    /// # See also
+    ///
+    /// - [`statistics::sma`]
+    pub fn sma(&self, period: impl TryInto<usize>) -> Result<TimeSeries<f64>, SequenceError> {
+        let period = validate_period(period)?;
+        let values = statistics::sma(&self.values(), period)?;
+        Ok(self.attach_numeric_suffix(period - 1, values))
+    }
+
+    /// Calculates a recursive exponential moving average on the source clock.
+    ///
+    /// Uses [`statistics::ema`], starting at index `period - 1`.
+    ///
+    /// Insufficient history yields an empty series.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for a zero, negative, or
+    /// unrepresentable period, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30, 31, 50].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [1, 2, 3, 8, 5])?;
+    /// let averages = closes.ema(3)?;
+    /// assert_eq!(averages.timestamps().as_slice(), &times[2..]);
+    /// assert_eq!(averages.values().as_slice(), &[2.0, 5.0, 5.0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::ema`]
+    pub fn ema(&self, period: impl TryInto<usize>) -> Result<TimeSeries<f64>, SequenceError> {
+        let period = validate_period(period)?;
+        let values = statistics::ema(&self.values(), period)?;
+        Ok(self.attach_numeric_suffix(period - 1, values))
+    }
+
+    /// Calculates adjacent differences on the source clock.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [1, 4, 9])?;
+    /// let changes = closes.diff();
+    /// assert_eq!(changes.first().unwrap().timestamp, times[1]);
+    /// assert_eq!(changes.values().as_slice(), &[3.0, 5.0]);
+    /// # Ok::<(), techseq::TimeError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`Self::nth_diff`]
+    pub fn diff(&self) -> TimeSeries<f64> {
+        self.nth_diff(1)
+    }
+
+    /// Calculates repeated adjacent differences on the source clock.
+    ///
+    /// Uses [`statistics::nth_diff`], starting at source index `order`.
+    ///
+    /// An order at least as large as the source length yields an empty series.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [1, 4, 9])?;
+    /// let second = closes.nth_diff(2);
+    /// assert_eq!(second.timestamps().as_slice(), &times[2..]);
+    /// assert_eq!(second.values().as_slice(), &[2.0]);
+    /// # Ok::<(), techseq::TimeError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::nth_diff`]
+    pub fn nth_diff(&self, order: usize) -> TimeSeries<f64> {
+        self.attach_numeric_suffix(order, statistics::nth_diff(&self.values(), order))
+    }
+
+    /// Calculates endpoint differences across an observation lag.
+    ///
+    /// Uses [`statistics::lag_diff`] to subtract the value `lag` observations
+    /// back and timestamps the result at the later observation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for a zero, negative, or
+    /// unrepresentable lag, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [1, 4, 9])?;
+    /// let changes = closes.lag_diff(2)?;
+    /// assert_eq!(changes.timestamps().as_slice(), &times[2..]);
+    /// assert_eq!(changes.values().as_slice(), &[8.0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::lag_diff`]
+    pub fn lag_diff(&self, lag: impl TryInto<usize>) -> Result<TimeSeries<f64>, SequenceError> {
+        let lag = validate_period(lag)?;
+        let values = statistics::lag_diff(&self.values(), lag)?;
+        Ok(self.attach_numeric_suffix(lag, values))
+    }
+
+    /// Calculates log returns across an observation lag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for a zero, negative, or
+    /// unrepresentable lag, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [1, 2, 4])?;
+    /// let returns = closes.log_return(2)?;
+    /// let result = returns.first().unwrap();
+    /// assert_eq!(result.timestamp, times[2]);
+    /// assert!((result.value - 4.0_f64.ln()).abs() < 1e-12);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::log_return`]
+    pub fn log_return(&self, lag: impl TryInto<usize>) -> Result<TimeSeries<f64>, SequenceError> {
+        let lag = validate_period(lag)?;
+        let values = statistics::log_return(&self.values(), lag)?;
+        Ok(self.attach_numeric_suffix(lag, values))
+    }
+
+    /// Calculates fractional rates of change across an observation lag.
+    ///
+    /// Uses [`statistics::roc`] and keeps the timestamp of each later endpoint,
+    /// starting at source index `lag` when enough observations exist.
+    ///
+    /// For example, a value of `0.10` means a 10% increase.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SequenceError::InvalidPeriod`] for a zero, negative, or
+    /// unrepresentable lag, even on empty input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [100, 110, 99])?;
+    /// let changes = closes.roc(1)?;
+    /// assert_eq!(changes.timestamps().as_slice(), &times[1..]);
+    /// assert!((changes.first().unwrap().value - 0.10).abs() < 1e-12);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::roc`]
+    pub fn roc(&self, lag: impl TryInto<usize>) -> Result<TimeSeries<f64>, SequenceError> {
+        let lag = validate_period(lag)?;
+        let values = statistics::roc(&self.values(), lag)?;
+        Ok(self.attach_numeric_suffix(lag, values))
+    }
+
+    /// Calculates fractional returns relative to the first observation.
+    ///
+    /// Uses [`statistics::roi`] and keeps the entire source timestamp, including
+    /// the baseline observation.
+    ///
+    /// A value of `0.10` means a 10% increase.
+    ///
+    /// Empty input yields an empty series.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Sequence, TimeSeries, UtcTimestamp};
+    /// let times = [1, 9, 30].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    /// let closes = TimeSeries::from_columns(times, [100, 110, 99])?;
+    /// let returns = closes.roi();
+    /// assert_eq!(returns.timestamps().as_slice(), &times);
+    /// assert_eq!(returns.first().unwrap().value, 0.0);
+    /// assert!((returns.last().unwrap().value + 0.01).abs() < 1e-12);
+    /// # Ok::<(), techseq::TimeError>(())
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// - [`statistics::roi`]
+    pub fn roi(&self) -> TimeSeries<f64> {
+        self.attach_numeric_suffix(0, statistics::roi(&self.values()))
+    }
+
+    /// Pairs numerical results with consecutive source timestamps from `start`.
+    ///
+    /// Expects one value per remaining timestamp. A start at or beyond the
+    /// source length yields an empty series.
+    fn attach_numeric_suffix(&self, start: usize, values: VecSequence<f64>) -> TimeSeries<f64> {
+        TimeSeries {
+            rows: self
+                .rows
+                .iter()
+                .skip(start)
+                .zip(values)
+                .map(|(row, value)| TimedValue {
+                    timestamp: row.timestamp,
+                    value,
+                })
+                .collect(),
+        }
     }
 }
 

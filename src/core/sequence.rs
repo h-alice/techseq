@@ -339,6 +339,10 @@ pub trait Sequence: IntoIterator {
         }
         let arrays = self.as_slice().windows(N).map(|window| {
             // slice::windows(N) guarantees this length, making conversion exact.
+            #[expect(
+                clippy::expect_used,
+                reason = "slice::windows(N) guarantees this length"
+            )]
             window.try_into().expect("window width is exactly N")
         });
         Ok(arrays.collect())

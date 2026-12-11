@@ -394,6 +394,10 @@ where
         return VecSequence::new(Vec::new());
     }
     let mut values = sequence.apply(|value| value.to_f64());
+    #[expect(
+        clippy::expect_used,
+        reason = "a fixed window size of two is always nonzero"
+    )]
     for _ in 0..n {
         values = values
             .window_array::<2>()
@@ -788,6 +792,10 @@ where
     S: Sequence + ?Sized,
     S::Element: Numeric,
 {
+    #[expect(
+        clippy::expect_used,
+        reason = "a median of probability is always vaild"
+    )]
     quantile(sequence, 0.5).expect("the median probability 0.5 is always valid")
 }
 
@@ -888,6 +896,10 @@ where
 {
     Ok(sequence.window(period)?.apply(|window| {
         // A validated positive window cannot have an empty mean.
+        #[expect(
+            clippy::expect_used,
+            reason = "A validated positive window cannot have empty mean"
+        )]
         mean(window).expect("a positive-width window is nonempty")
     }))
 }
