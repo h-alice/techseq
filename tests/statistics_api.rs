@@ -1,5 +1,10 @@
+#![cfg(feature = "core")]
+
 use techseq::core::numerical::{self, numerical_seq, statistics};
-use techseq::{NumericSequence, NumericSequenceExt, Sequence, VecSequence};
+use techseq::{
+    NumericSequence, NumericSequenceExt, Sequence, SequenceError, TimeSeries, UtcTimestamp,
+    VecSequence,
+};
 
 /// Exercises each numerical addition through the public free-function and method paths.
 #[test]
@@ -63,6 +68,7 @@ fn utility_exports_and_borrowed_compositions_work() {
 }
 
 /// Ensures the technical extension applies to numeric storage and borrowed windows.
+#[cfg(feature = "technical")]
 #[test]
 fn cmo_is_exposed_separately_and_composes_with_windows() {
     use techseq::technical;
@@ -94,6 +100,127 @@ fn endpoint_returns_and_sma_changes_are_available_by_composition() {
     // An older observation's change can be selected without inventing timestamps.
     let offset_change = averages.roc(1).unwrap().get(0).copied().unwrap();
     assert!((offset_change - (125.0 / 110.0 - 1.0)).abs() < 1e-12);
+}
+
+#[test]
+fn timed_statistics_match_numerical_kernels_and_keep_exact_endpoints()
+-> Result<(), Box<dyn std::error::Error>> {
+    let times = [(1, 22), (1, 700), (9, 13), (31, 0), (90, 700)]
+        .map(|(seconds, nanos)| UtcTimestamp::from_timestamp(seconds, nanos).unwrap());
+    let prices = [1_u32, 2, 3, 8, 5];
+    let closes = TimeSeries::from_columns(times, prices)?;
+
+    let check = |actual: &TimeSeries<f64>, start, expected: VecSequence<f64>| {
+        assert_eq!(actual.timestamps().as_slice(), &times[start..]);
+        assert_eq!(actual.values().as_slice(), expected.as_slice());
+    };
+    let sma = closes.sma(3)?;
+    let ema = closes.ema(3)?;
+    check(&sma, 2, statistics::sma(&prices, 3)?);
+    check(&ema, 2, statistics::ema(&prices, 3)?);
+    assert_eq!(sma.values().as_slice(), &[2.0, 13.0 / 3.0, 16.0 / 3.0]);
+    assert_eq!(ema.values().as_slice(), &[2.0, 5.0, 5.0]);
+    check(&ema.roc(1)?, 3, statistics::roc(&[2.0, 5.0, 5.0], 1)?);
+
+    check(&closes.diff(), 1, statistics::diff(&prices));
+    check(&closes.nth_diff(2), 2, statistics::nth_diff(&prices, 2));
+    check(&closes.lag_diff(2)?, 2, statistics::lag_diff(&prices, 2)?);
+    check(
+        &closes.log_return(2)?,
+        2,
+        statistics::log_return(&prices, 2)?,
+    );
+    check(&closes.roc(2)?, 2, statistics::roc(&prices, 2)?);
+    check(&closes.roi(), 0, statistics::roi(&prices));
+    assert_ne!(closes.nth_diff(2), closes.lag_diff(2)?);
+
+    assert_eq!(closes.timestamps().as_slice(), &times);
+    assert_eq!(closes.values().as_slice(), &prices);
+    Ok(())
+}
+
+#[test]
+fn timed_statistics_validate_lookbacks_and_handle_short_histories()
+-> Result<(), Box<dyn std::error::Error>> {
+    fn check_invalid(source: &TimeSeries<i32>, lookback: impl TryInto<usize> + Copy) {
+        for result in [
+            source.sma(lookback),
+            source.ema(lookback),
+            source.lag_diff(lookback),
+            source.log_return(lookback),
+            source.roc(lookback),
+        ] {
+            assert_eq!(result, Err(SequenceError::InvalidPeriod));
+        }
+    }
+
+    let times = [1, 9].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    let closes = TimeSeries::from_columns(times, [2, 6])?;
+    let empty = TimeSeries::<i32>::try_new(Vec::new())?;
+    for series in [&closes, &empty] {
+        check_invalid(series, 0);
+        check_invalid(series, -1);
+        check_invalid(series, u128::MAX);
+
+        for lookback in [series.len() + 1, usize::MAX] {
+            assert!(series.sma(lookback)?.is_empty());
+            assert!(series.ema(lookback)?.is_empty());
+            assert!(series.lag_diff(lookback)?.is_empty());
+            assert!(series.log_return(lookback)?.is_empty());
+            assert!(series.roc(lookback)?.is_empty());
+            assert!(series.nth_diff(lookback).is_empty());
+        }
+    }
+
+    let converted = closes.nth_diff(0);
+    assert_eq!(converted.timestamps().as_slice(), &times);
+    assert_eq!(converted.values().as_slice(), &[2.0, 6.0]);
+    assert_eq!(closes.sma(1)?, converted);
+    assert_eq!(closes.ema(1)?, converted);
+    assert_eq!(closes.sma(2)?, closes.with_values_at(1, [4.0])?);
+    assert_eq!(closes.ema(2)?, closes.with_values_at(1, [4.0])?);
+    assert!(closes.lag_diff(2)?.is_empty());
+    assert!(closes.log_return(2)?.is_empty());
+    assert!(closes.roc(2)?.is_empty());
+    assert!(closes.nth_diff(2).is_empty());
+    assert!(empty.diff().is_empty());
+    assert!(empty.nth_diff(0).is_empty());
+    assert!(empty.roi().is_empty());
+    Ok(())
+}
+
+#[test]
+fn timed_statistics_preserve_nonfinite_kernel_results() -> Result<(), Box<dyn std::error::Error>> {
+    let prices = [1.0, f64::NAN, 3.0, 5.0, f64::INFINITY, 0.0, -1.0];
+    let times = [1, 2, 9, 30, 31, 42, 81]
+        .map(|seconds| UtcTimestamp::from_timestamp(seconds, 123).unwrap());
+    let closes = TimeSeries::from_columns(times, prices)?;
+
+    for (actual, start, expected) in [
+        (closes.sma(2)?, 1, statistics::sma(&prices, 2)?),
+        (closes.ema(2)?, 1, statistics::ema(&prices, 2)?),
+        (closes.diff(), 1, statistics::diff(&prices)),
+        (closes.nth_diff(2), 2, statistics::nth_diff(&prices, 2)),
+        (closes.lag_diff(1)?, 1, statistics::lag_diff(&prices, 1)?),
+        (
+            closes.log_return(1)?,
+            1,
+            statistics::log_return(&prices, 1)?,
+        ),
+        (closes.roc(1)?, 1, statistics::roc(&prices, 1)?),
+        (closes.roi(), 0, statistics::roi(&prices)),
+    ] {
+        assert_eq!(actual.timestamps().as_slice(), &times[start..]);
+        assert_eq!(actual.len(), expected.len());
+        for (row, expected) in actual.iter().zip(expected) {
+            if expected.is_nan() {
+                assert!(row.value.is_nan());
+            } else {
+                assert_eq!(row.value, expected);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Preserves the existing root and numerical-module import paths after the split.
