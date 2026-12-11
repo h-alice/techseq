@@ -145,6 +145,7 @@ where
     }
     Ok(sequence.window(period)?.apply(|window| {
         if period == 1 || alpha == 1.0 {
+            // Each complete window has exactly period elements.
             return window[period - 1].to_f64();
         }
         let (mut numerator, mut denominator, mut weight) = (0.0, 0.0, 1.0);
@@ -191,6 +192,7 @@ where
     if period == 1 {
         return Ok(sequence.apply(|x| x.to_f64()));
     }
+    #[expect(clippy::expect_used, reason = "period has been validated before")]
     let mut current =
         mean(&sequence.as_slice()[..period].as_ref()).expect("positive complete seed");
     let alpha = 1.0 / period as f64;
@@ -240,8 +242,12 @@ where
         CenterModel::Ema => ema(sequence, period)?,
         CenterModel::Rma => rma(sequence, period)?,
         CenterModel::Finite(weighting) => finite_weighted_average(sequence, period, weighting)?,
-        CenterModel::Median => sequence
-            .window(period)?
-            .apply(|w| median(w).expect("nonempty window")),
+        CenterModel::Median => sequence.window(period)?.apply(|window| {
+            #[expect(
+                clippy::expect_used,
+                reason = "Sequence::window yields only complete windows of the validated positive width"
+            )]
+            median(window).expect("nonempty window")
+        }),
     })
 }

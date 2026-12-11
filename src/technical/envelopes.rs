@@ -159,6 +159,8 @@ where
         return Err(TechnicalError::InvalidPercentage);
     }
     let fraction = percentage / 100.0;
+
+    #[expect(clippy::expect_used, reason = "period has been validated before")]
     Ok(sequence.window(period)?.apply(|window| {
         // A validated positive window always has a mean. All fields share that
         // one center, so no positional zip or length reconciliation is necessary.

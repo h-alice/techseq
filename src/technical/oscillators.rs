@@ -53,6 +53,7 @@ where
     }
     let hw = highs.window(period)?;
     let lw = lows.window(period)?;
+    #[expect(clippy::expect_used, reason = "period has been validated before")]
     Ok(hw
         .iter()
         .zip(lw.iter())

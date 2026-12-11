@@ -68,10 +68,7 @@ fn bounds(
     period: usize,
 ) -> Result<impl Iterator<Item = (f64, f64)>, SequenceError> {
     let period = validate_period(period)?;
-    #[expect(
-        clippy::expect_used,
-        reason = "window size has been validated"
-    )]
+    #[expect(clippy::expect_used, reason = "window size has been validated")]
     let pairs = high
         .as_slice()
         .windows(period)

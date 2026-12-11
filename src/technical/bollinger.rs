@@ -75,6 +75,7 @@ where
     if !multiplier.is_finite() || multiplier < 0.0 {
         return Err(TechnicalError::InvalidMultiplier);
     }
+    #[expect(clippy::expect_used, reason = "period has been validated before")]
     Ok(sequence.window(period)?.apply(|window| {
         // Validated positive windows make both reductions nonempty. Constructing
         // all fields from one window keeps their offsets and lengths identical.

@@ -23,6 +23,13 @@ pub enum EventError {
     Time(TimeError),
     /// The moving center configuration is invalid.
     Center(TechnicalError),
+    /// An event index is outside its source view.
+    IndexOutOfBounds {
+        /// The requested zero-based index.
+        index: usize,
+        /// The number of observations in the view.
+        len: usize,
+    },
     /// The reversal fraction must be finite and positive.
     InvalidReversalFraction,
     /// The spot must be finite and positive.
@@ -50,6 +57,12 @@ impl std::fmt::Display for EventError {
             Self::Columns(e) => e.fmt(f),
             Self::Time(e) => e.fmt(f),
             Self::Center(e) => e.fmt(f),
+            Self::IndexOutOfBounds { index, len } => {
+                write!(
+                    f,
+                    "event index {index} is outside the source view of length {len}"
+                )
+            }
             Self::InvalidReversalFraction => {
                 f.write_str("reversal fraction must be finite and positive")
             }
@@ -138,12 +151,15 @@ pub struct Pivot<L> {
 }
 
 impl<L> Pivot<L> {
-    fn map<U>(self, location: &mut impl FnMut(L) -> U) -> Pivot<U> {
-        Pivot {
+    fn try_map<U>(
+        self,
+        location: &mut impl FnMut(L) -> Result<U, EventError>,
+    ) -> Result<Pivot<U>, EventError> {
+        Ok(Pivot {
             kind: self.kind,
-            observation: location(self.observation),
-            confirmation: self.confirmation.map(location),
-        }
+            observation: location(self.observation)?,
+            confirmation: self.confirmation.map(location).transpose()?,
+        })
     }
 }
 
@@ -189,16 +205,31 @@ fn local_extrema<T: Numeric>(
     output.into()
 }
 
-fn locate<'a, T>(view: &'a AnchoredSequence<'_, T>, index: usize) -> Anchor<'a, T> {
-    view.anchor_at(index)
-        .expect("event index belongs to source view")
+/// Resolves an event index to an anchor in its source view.
+///
+/// Returns [`EventError::IndexOutOfBounds`] if the view has no such observation.
+fn locate<'a, T>(
+    view: &'a AnchoredSequence<'_, T>,
+    index: usize,
+) -> Result<Anchor<'a, T>, EventError> {
+    view.anchor_at(index).ok_or(EventError::IndexOutOfBounds {
+        index,
+        len: view.len(),
+    })
 }
 
-fn timed_location<T>(source: &TimeSeries<T>, index: usize) -> TimedLocation {
-    TimedLocation {
+/// Resolves an event index to its exact UTC timestamp.
+///
+/// Returns [`EventError::IndexOutOfBounds`] if the source has no such observation.
+fn timed_location<T>(source: &TimeSeries<T>, index: usize) -> Result<TimedLocation, EventError> {
+    let row = source.get(index).ok_or(EventError::IndexOutOfBounds {
         index,
-        timestamp: source.as_slice()[index].timestamp,
-    }
+        len: source.len(),
+    })?;
+    Ok(TimedLocation {
+        index,
+        timestamp: row.timestamp,
+    })
 }
 
 /// Finds confirmed local peaks in an anchored view.
@@ -210,7 +241,8 @@ fn timed_location<T>(source: &TimeSeries<T>, index: usize) -> TimedLocation {
 ///
 /// # Errors
 ///
-/// Rejects zero, negative and unrepresentable radii.
+/// Rejects zero, negative and unrepresentable radii. Returns
+/// [`EventError::IndexOutOfBounds`] if an event index cannot be resolved.
 ///
 /// # Examples
 ///
@@ -227,15 +259,15 @@ pub fn peaks<'a, T: Numeric>(
     radius: impl TryInto<usize>,
     min_distance: usize,
 ) -> Result<VecSequence<Pivot<Anchor<'a, T>>>, EventError> {
-    Ok(local_extrema(
+    local_extrema(
         view.as_slice(),
         validate_period(radius)?,
         min_distance,
         PivotKind::High,
     )
     .into_iter()
-    .map(|p| p.map(&mut |i| locate(view, i)))
-    .collect())
+    .map(|p| p.try_map(&mut |i| locate(view, i)))
+    .collect()
 }
 
 /// Finds confirmed local valleys in an anchored view.
@@ -245,7 +277,7 @@ pub fn peaks<'a, T: Numeric>(
 ///
 /// # Errors
 ///
-/// Rejects zero, negative and unrepresentable radii.
+/// Uses the same radius validation and anchor lookup errors as [`peaks`].
 ///
 /// # Examples
 ///
@@ -260,15 +292,15 @@ pub fn valleys<'a, T: Numeric>(
     radius: impl TryInto<usize>,
     min_distance: usize,
 ) -> Result<VecSequence<Pivot<Anchor<'a, T>>>, EventError> {
-    Ok(local_extrema(
+    local_extrema(
         view.as_slice(),
         validate_period(radius)?,
         min_distance,
         PivotKind::Low,
     )
     .into_iter()
-    .map(|p| p.map(&mut |i| locate(view, i)))
-    .collect())
+    .map(|p| p.try_map(&mut |i| locate(view, i)))
+    .collect()
 }
 
 /// Counts observations since the latest trailing high.
@@ -370,7 +402,8 @@ fn strict_side<T: Numeric>(a: T, b: T) -> Option<Ordering> {
 ///
 /// # Errors
 ///
-/// Rejects unequal input lengths.
+/// Rejects unequal input lengths. Returns [`EventError::IndexOutOfBounds`] if
+/// either source lacks a crossing bracket.
 ///
 /// # Examples
 ///
@@ -387,20 +420,22 @@ pub fn crossings<'a, T: Numeric>(
     right: &'a AnchoredSequence<'_, T>,
 ) -> Result<VecSequence<AnchoredCrossing<'a, T>>, EventError> {
     check_lengths(left.len(), right.len())?;
-    Ok(detect_crossings(
+    detect_crossings(
         left.iter()
             .zip(right.iter())
             .map(|(&a, &b)| strict_side(a, b)),
     )
-    .map(|event| Crossing {
-        direction: event.direction,
-        before: (locate(left, event.before), locate(right, event.before)),
-        confirmation: (
-            locate(left, event.confirmation),
-            locate(right, event.confirmation),
-        ),
+    .map(|event| {
+        Ok(Crossing {
+            direction: event.direction,
+            before: (locate(left, event.before)?, locate(right, event.before)?),
+            confirmation: (
+                locate(left, event.confirmation)?,
+                locate(right, event.confirmation)?,
+            ),
+        })
     })
-    .collect())
+    .collect()
 }
 
 /// Finds strict crossings on an exactly shared UTC clock.
@@ -410,7 +445,8 @@ pub fn crossings<'a, T: Numeric>(
 ///
 /// # Errors
 ///
-/// Rejects unequal lengths or different UTC instants at any index.
+/// Rejects unequal lengths or different UTC instants at any index. Returns
+/// [`EventError::IndexOutOfBounds`] if a crossing index cannot be resolved.
 ///
 /// # Examples
 ///
@@ -426,17 +462,19 @@ pub fn crossings_timed<T: Numeric>(
     right: &TimeSeries<T>,
 ) -> Result<VecSequence<Crossing<TimedLocation>>, EventError> {
     left.check_clock(right)?;
-    Ok(detect_crossings(
+    detect_crossings(
         left.iter()
             .zip(right.iter())
             .map(|(a, b)| strict_side(a.value, b.value)),
     )
-    .map(|event| Crossing {
-        direction: event.direction,
-        before: timed_location(left, event.before),
-        confirmation: timed_location(left, event.confirmation),
+    .map(|event| {
+        Ok(Crossing {
+            direction: event.direction,
+            before: timed_location(left, event.before)?,
+            confirmation: timed_location(left, event.confirmation)?,
+        })
     })
-    .collect())
+    .collect()
 }
 
 fn zigzag<T: Numeric>(
@@ -513,7 +551,8 @@ fn zigzag<T: Numeric>(
 ///
 /// # Errors
 ///
-/// Rejects nonpositive or nonfinite prices and reversal fractions.
+/// Rejects nonpositive or nonfinite prices and reversal fractions. Returns
+/// [`EventError::IndexOutOfBounds`] if a pivot index cannot be resolved.
 ///
 /// # Examples
 ///
@@ -529,10 +568,10 @@ pub fn zigzag_pivots<'a, T: Numeric>(
     view: &'a AnchoredSequence<'_, T>,
     reversal_fraction: f64,
 ) -> Result<VecSequence<Pivot<Anchor<'a, T>>>, EventError> {
-    Ok(zigzag(view.as_slice(), reversal_fraction)?
+    zigzag(view.as_slice(), reversal_fraction)?
         .into_iter()
-        .map(|p| p.map(&mut |i| locate(view, i)))
-        .collect())
+        .map(|p| p.try_map(&mut |i| locate(view, i)))
+        .collect()
 }
 
 /// Describes a pullback from a high pivot to its next low pivot.
@@ -560,7 +599,7 @@ fn contractions<L, T: Numeric>(
     threshold: f64,
     lookback: usize,
     include_provisional: bool,
-    mut location: impl FnMut(usize) -> L,
+    mut location: impl FnMut(usize) -> Result<L, EventError>,
 ) -> Result<ContractionAnalysis<L>, EventError> {
     let start = if lookback == 0 {
         0
@@ -575,25 +614,23 @@ fn contractions<L, T: Numeric>(
         .iter()
         .rev()
         .find(|p| p.kind == PivotKind::High)
-        .map(|p| p.map(&mut location));
-    let contractions = pivots
-        .windows(2)
-        .filter_map(|w| {
-            let (high, low) = (w[0], w[1]);
-            if high.kind != PivotKind::High || low.kind != PivotKind::Low {
-                return None;
-            }
-            let hi = prices[high.observation].to_f64();
-            let lo = prices[low.observation].to_f64();
-            Some(Contraction {
-                high: high.map(&mut location),
-                low: low.map(&mut location),
-                depth: (hi - lo) / hi,
-            })
-        })
-        .collect();
+        .map(|p| p.try_map(&mut location))
+        .transpose()?;
+    let mut contractions = Vec::new();
+    for (high, low) in pivots.iter().zip(pivots.iter().skip(1)) {
+        if high.kind != PivotKind::High || low.kind != PivotKind::Low {
+            continue;
+        }
+        let hi = prices[high.observation].to_f64();
+        let lo = prices[low.observation].to_f64();
+        contractions.push(Contraction {
+            high: high.try_map(&mut location)?,
+            low: low.try_map(&mut location)?,
+            depth: (hi - lo) / hi,
+        });
+    }
     Ok(ContractionAnalysis {
-        contractions,
+        contractions: contractions.into(),
         latest_high,
     })
 }
@@ -606,7 +643,7 @@ fn contractions<L, T: Numeric>(
 ///
 /// # Errors
 ///
-/// Price and threshold validation follow [`zigzag_pivots`].
+/// Uses the same price, threshold and anchor lookup errors as [`zigzag_pivots`].
 ///
 /// # Examples
 ///
@@ -650,26 +687,24 @@ pub struct TrendSegment<L> {
 fn pivot_segments<L, T: Numeric>(
     prices: &[T],
     threshold: f64,
-    mut location: impl FnMut(usize) -> L,
+    mut location: impl FnMut(usize) -> Result<L, EventError>,
 ) -> Result<VecSequence<TrendSegment<L>>, EventError> {
-    Ok(zigzag(prices, threshold)?
-        .as_slice()
-        .windows(2)
-        .filter_map(|pair| {
-            let [a, b] = pair else {
-                unreachable!("width two")
-            };
-            let confirmation = b.confirmation?;
-            let change = prices[b.observation].to_f64() - prices[a.observation].to_f64();
-            Some(TrendSegment {
-                start: location(a.observation),
-                end: location(b.observation),
-                confirmation: location(confirmation),
-                change,
-                slope: change / (b.observation - a.observation) as f64,
-            })
-        })
-        .collect())
+    let pivots = zigzag(prices, threshold)?;
+    let mut segments = Vec::new();
+    for (a, b) in pivots.iter().zip(pivots.iter().skip(1)) {
+        let Some(confirmation) = b.confirmation else {
+            continue;
+        };
+        let change = prices[b.observation].to_f64() - prices[a.observation].to_f64();
+        segments.push(TrendSegment {
+            start: location(a.observation)?,
+            end: location(b.observation)?,
+            confirmation: location(confirmation)?,
+            change,
+            slope: change / (b.observation - a.observation) as f64,
+        });
+    }
+    Ok(segments.into())
 }
 
 /// Describes the endpoint change between consecutive confirmed ZigZag pivots.
@@ -680,7 +715,7 @@ fn pivot_segments<L, T: Numeric>(
 ///
 /// # Errors
 ///
-/// Price and threshold validation follow [`zigzag_pivots`].
+/// Uses the same price, threshold and anchor lookup errors as [`zigzag_pivots`].
 ///
 /// # Examples
 ///
@@ -747,11 +782,21 @@ pub fn state_segments<'a, T: PartialEq>(
     view: &'a AnchoredSequence<'_, Option<T>>,
 ) -> VecSequence<StateSegment<Anchor<'a, Option<T>>, &'a T>> {
     runs(view.as_slice())
-        .map(|(start, end, state)| StateSegment {
-            start: locate(view, start),
-            end: locate(view, end),
-            count: end - start + 1,
-            state,
+        .map(|(start, end, state)| {
+            #[expect(
+                clippy::expect_used,
+                reason = "runs derives both endpoints from the same view's slice"
+            )]
+            let (start_anchor, end_anchor) = (
+                locate(view, start).expect("run start belongs to the source view"),
+                locate(view, end).expect("run end belongs to the source view"),
+            );
+            StateSegment {
+                start: start_anchor,
+                end: end_anchor,
+                count: end - start + 1,
+                state,
+            }
         })
         .collect()
 }
@@ -779,8 +824,8 @@ pub fn state_streak<'a, T: PartialEq>(
         .take_while(|x| x.as_ref() == Some(state))
         .count();
     Some(StateSegment {
-        start: locate(view, end + 1 - count),
-        end: locate(view, end),
+        start: view.anchor_at(end + 1 - count)?,
+        end: view.anchor_at(end)?,
         count,
         state,
     })
@@ -934,10 +979,10 @@ impl<T: Numeric> TimeSeries<T> {
     fn pivot_locations(
         &self,
         pivots: VecSequence<Pivot<usize>>,
-    ) -> VecSequence<Pivot<TimedLocation>> {
+    ) -> Result<VecSequence<Pivot<TimedLocation>>, EventError> {
         pivots
             .into_iter()
-            .map(|p| p.map(&mut |i| timed_location(self, i)))
+            .map(|p| p.try_map(&mut |i| timed_location(self, i)))
             .collect()
     }
 
@@ -948,7 +993,7 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`peaks`].
+    /// Uses the radius validation and index lookup errors of [`peaks`].
     ///
     /// # Examples
     ///
@@ -965,12 +1010,12 @@ impl<T: Numeric> TimeSeries<T> {
         radius: impl TryInto<usize>,
         min_distance: usize,
     ) -> Result<VecSequence<Pivot<TimedLocation>>, EventError> {
-        Ok(self.pivot_locations(local_extrema(
+        self.pivot_locations(local_extrema(
             self.values().as_slice(),
             validate_period(radius)?,
             min_distance,
             PivotKind::High,
-        )))
+        ))
     }
 
     /// Locates confirmed local lows on the source clock.
@@ -980,7 +1025,7 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`valleys`].
+    /// Uses the radius validation and index lookup errors of [`valleys`].
     ///
     /// # Examples
     ///
@@ -997,12 +1042,12 @@ impl<T: Numeric> TimeSeries<T> {
         radius: impl TryInto<usize>,
         min_distance: usize,
     ) -> Result<VecSequence<Pivot<TimedLocation>>, EventError> {
-        Ok(self.pivot_locations(local_extrema(
+        self.pivot_locations(local_extrema(
             self.values().as_slice(),
             validate_period(radius)?,
             min_distance,
             PivotKind::Low,
-        )))
+        ))
     }
 
     /// Locates ZigZag reversals on the source clock.
@@ -1012,7 +1057,7 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`zigzag_pivots`].
+    /// Uses the price, threshold and index lookup errors of [`zigzag_pivots`].
     ///
     /// # Examples
     ///
@@ -1028,7 +1073,7 @@ impl<T: Numeric> TimeSeries<T> {
         &self,
         reversal_fraction: f64,
     ) -> Result<VecSequence<Pivot<TimedLocation>>, EventError> {
-        Ok(self.pivot_locations(zigzag(self.values().as_slice(), reversal_fraction)?))
+        self.pivot_locations(zigzag(self.values().as_slice(), reversal_fraction)?)
     }
 
     /// Locates ZigZag contractions on the source clock.
@@ -1038,7 +1083,7 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`detect_contractions`].
+    /// Uses the price, threshold and index lookup errors of [`detect_contractions`].
     ///
     /// # Examples
     ///
@@ -1072,7 +1117,7 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`trend_segments`].
+    /// Uses the price, threshold and index lookup errors of [`trend_segments`].
     ///
     /// # Examples
     ///
@@ -1100,7 +1145,8 @@ impl<T: Numeric> TimeSeries<T> {
     ///
     /// # Errors
     ///
-    /// Uses the configuration and observation validation of [`ma_segments`].
+    /// Uses the configuration validation of [`ma_segments`]. Returns
+    /// [`EventError::IndexOutOfBounds`] if a segment endpoint cannot be resolved.
     ///
     /// # Examples
     ///
@@ -1117,15 +1163,17 @@ impl<T: Numeric> TimeSeries<T> {
         period: impl TryInto<usize>,
         model: CenterModel,
     ) -> Result<VecSequence<StateSegment<TimedLocation, MovingCenterState>>, EventError> {
-        Ok(ma_segments(&self.values(), period, model)?
+        ma_segments(&self.values(), period, model)?
             .into_iter()
-            .map(|row| StateSegment {
-                start: timed_location(self, row.start),
-                end: timed_location(self, row.end),
-                count: row.count,
-                state: row.state,
+            .map(|row| {
+                Ok(StateSegment {
+                    start: timed_location(self, row.start)?,
+                    end: timed_location(self, row.end)?,
+                    count: row.count,
+                    state: row.state,
+                })
             })
-            .collect())
+            .collect()
     }
 }
 
@@ -1149,14 +1197,17 @@ impl<T: PartialEq> TimeSeries<Option<T>> {
         let mut result = Vec::new();
         for (index, row) in self.iter().enumerate() {
             if let Some(value) = &row.value {
+                let location = TimedLocation {
+                    index,
+                    timestamp: row.timestamp,
+                };
                 if let Some(run) = &mut previous
                     && run.state == value
                 {
-                    run.end = timed_location(self, index);
+                    run.end = location;
                     run.count += 1;
                     continue;
                 }
-                let location = timed_location(self, index);
                 if let Some(run) = previous.replace(StateSegment {
                     start: location,
                     end: location,
@@ -1196,10 +1247,99 @@ impl<T: PartialEq> TimeSeries<Option<T>> {
             .take_while(|row| row.value.as_ref() == Some(state))
             .count();
         Some(StateSegment {
-            start: timed_location(self, end + 1 - count),
-            end: timed_location(self, end),
+            start: timed_location(self, end + 1 - count).ok()?,
+            end: timed_location(self, end).ok()?,
             count,
             state,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AnchorSequenceExt;
+
+    #[test]
+    fn locate_returns_an_anchor_in_the_original_view() -> Result<(), EventError> {
+        let values = [10, 20];
+        let view = values.anchored();
+        let anchor = locate(&view, 1)?;
+        assert_eq!(anchor.position(), 1);
+        assert_eq!(*anchor.value(), 20);
+        assert!(anchor.belongs_to(&view));
+        Ok(())
+    }
+
+    #[test]
+    fn locate_reports_out_of_bounds_indices_including_empty_views() {
+        let values = [10, 20];
+        let view = values.anchored();
+        for index in [2, usize::MAX] {
+            assert_eq!(
+                locate(&view, index).err(),
+                Some(EventError::IndexOutOfBounds { index, len: 2 })
+            );
+        }
+        let empty = [0_i32; 0].anchored();
+        assert_eq!(
+            locate(&empty, 0).err(),
+            Some(EventError::IndexOutOfBounds { index: 0, len: 0 })
+        );
+    }
+
+    #[test]
+    fn timed_location_checks_bounds_and_preserves_timestamp_precision() -> Result<(), EventError> {
+        let timestamp = UtcTimestamp::UNIX_EPOCH + chrono::TimeDelta::nanoseconds(123);
+        let series = TimeSeries::from_columns([UtcTimestamp::UNIX_EPOCH, timestamp], [10, 20])?;
+        assert_eq!(
+            timed_location(&series, 1)?,
+            TimedLocation {
+                index: 1,
+                timestamp,
+            }
+        );
+        for index in [2, usize::MAX] {
+            assert_eq!(
+                timed_location(&series, index),
+                Err(EventError::IndexOutOfBounds { index, len: 2 })
+            );
+        }
+        let empty = TimeSeries::<i32>::try_new(Vec::new())?;
+        assert_eq!(
+            timed_location(&empty, 0),
+            Err(EventError::IndexOutOfBounds { index: 0, len: 0 })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn timed_pivot_lookup_propagates_a_missing_confirmation() -> Result<(), EventError> {
+        let series = TimeSeries::from_columns([UtcTimestamp::UNIX_EPOCH], [10])?;
+        let pivots = vec![Pivot {
+            kind: PivotKind::High,
+            observation: 0,
+            confirmation: Some(1),
+        }];
+        assert_eq!(
+            series.pivot_locations(pivots.into()).err(),
+            Some(EventError::IndexOutOfBounds { index: 1, len: 1 })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pivot_mapping_propagates_an_invalid_confirmation_index() {
+        let values = [10, 20];
+        let view = values.anchored();
+        let pivot = Pivot {
+            kind: PivotKind::High,
+            observation: 1,
+            confirmation: Some(2),
+        };
+        assert_eq!(
+            pivot.try_map(&mut |i| locate(&view, i)).err(),
+            Some(EventError::IndexOutOfBounds { index: 2, len: 2 })
+        );
     }
 }

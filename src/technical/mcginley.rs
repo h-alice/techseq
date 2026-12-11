@@ -87,10 +87,7 @@ where
         return Ok(vec![].into());
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "period have been verified before"
-    )]
+    #[expect(clippy::expect_used, reason = "period have been verified before")]
     let mut current =
         mean(&sequence.as_slice()[..period].as_ref()).expect("complete positive seed");
     let mut out = Vec::with_capacity(sequence.len() - period + 1);

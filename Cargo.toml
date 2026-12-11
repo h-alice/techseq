@@ -8,6 +8,10 @@ default = ["technical"]
 core = ["dep:chrono"]
 technical = ["core"]
 
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+
 [dependencies]
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
 

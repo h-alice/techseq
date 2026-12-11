@@ -60,6 +60,10 @@ where
     S::Element: Numeric,
     P: TryInto<usize>,
 {
+    #[expect(
+        clippy::expect_used,
+        reason = "period is verified in upper window(period) function chain"
+    )]
     Ok(sequence
         .window(period)?
         .apply(|window| ulcer_index(window).expect("complete window")))

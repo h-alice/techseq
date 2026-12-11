@@ -1,7 +1,7 @@
 //! Provides market-specific technical-analysis indicators.
 //!
 //! General statistical and signal-processing operations belong to
-//! [`crate::core::numerical`]. This layer supplies indicators such as [`cmo`] as pure
+//! [`crate::core::numerical`]. This layer supplies indicators such as [`cmo()`] as pure
 //! functions and through [`TechnicalSequenceExt`]. It works on numeric containers,
 //! arrays, and borrowed windows without requiring time-series or candle types.
 //! [`bollinger`] and [`envelopes`] calculate named band rows in canonical
@@ -67,7 +67,7 @@ use std::{error::Error, fmt};
 /// Period conversion uses the existing [`SequenceError`]. Band widths must be
 /// finite and nonnegative; observations themselves retain IEEE arithmetic rather
 /// than being rejected. Period validation precedes width validation, even on
-/// empty sources. Existing [`cmo`] continues to return `SequenceError` directly.
+/// empty sources. Existing [`cmo()`] continues to return `SequenceError` directly.
 /// Additional variants identify unequal columns, algorithm-specific minimum
 /// periods, invalid center weighting, fast/slow ordering and CCI constants.
 /// Multi-period indicators validate both periods before model configuration;
@@ -806,7 +806,7 @@ where
     /// starting at source index `p`, with no padding. Flat windows return zero;
     /// NaN propagates before gain/loss filtering. Empty or exhausted input returns
     /// empty. Conversion, nonfinite arithmetic, and reference differences follow
-    /// [`cmo`]. The source is borrowed and unchanged.
+    /// [`cmo()`]. The source is borrowed and unchanged.
     ///
     /// # Errors
     ///
