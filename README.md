@@ -1,5 +1,5 @@
 <h1 align="center">
-<img src="techseq_logo.png" width="300">
+<img src="https://raw.githubusercontent.com/h-alice/techseq/139dc210ba11fc98070a640936c9ae482adfa141/techseq_logo.png" width="300">
 </h1><br>
 
 TechSeq is a Rust library for numerical sequence analyzing tasks, especially for time series and technical analysis. 

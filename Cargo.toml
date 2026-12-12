@@ -9,6 +9,15 @@ repository = "https://github.com/h-alice/techseq"
 readme = "README.md"
 keywords = ["finance", "time-series", "technical-analysis", "indicators"]
 categories = ["finance", "mathematics"]
+include = [
+    "src/**/*",
+    "examples/**/*",
+    "Cargo.toml",
+    "README.md",
+    "LICENSE*",
+    "NOTICE",
+    "CHANGELOG.md",
+]
 
 [features]
 default = ["technical"]
