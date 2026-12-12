@@ -16,6 +16,8 @@
 //!
 //! Builds a candle series and calculates statistics and indicators on VOO bars.
 
+#![allow(clippy::expect_used)]
+
 use std::error::Error;
 
 use techseq::{

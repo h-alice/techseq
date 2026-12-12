@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #![cfg(feature = "core")]
+#![allow(clippy::unwrap_used)]
 
 use techseq::*;
 
