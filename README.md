@@ -19,7 +19,7 @@ use techseq::{
 
 // Here's a sequence of 5-min bars for VOO.
 // For real use cases, it can be a query result from database.
-const VOO_BARS: [(&str, f64, f64, f64, f64, u64); 15] = [
+const VOO_BARS: [(&str, f64, f64, f64, f64, u64); 10] = [
     ("2026-11-24T14:30:00Z", 657.38,  657.77, 654.61,   656.645,  435_583),
     ("2026-11-24T14:35:00Z", 656.51,  657.41, 655.485,  656.795,  247_472),
     ("2026-11-24T14:40:00Z", 656.86,  659.8,  656.56,   659.525,  376_638),
