@@ -15,7 +15,7 @@
 //! Attaches positional bar indicators to the corresponding candle endpoints.
 
 use super::bars::*;
-use super::{CenterModel, TechnicalError, aroon, stochastic};
+use super::{CenterModel, TechnicalError, aroon, on_balance_volume, stochastic};
 use crate::core::sequence::validate_period;
 use crate::{AroonPoint, Candle, CandleSeries, Numeric, Sequence, TimeSeries, VecSequence};
 
@@ -469,6 +469,39 @@ impl<P: Numeric, V: Numeric> CandleSeries<P, V> {
         let rows = accumulation_distribution(
             &self.apply(Candle::high),
             &self.apply(Candle::low),
+            &self.apply(Candle::close),
+            &self.apply(Candle::volume),
+            initial,
+        )?;
+        self.attach_indicator(0, rows)
+    }
+
+    /// Calculates On-Balance Volume on the candle clock.
+    ///
+    /// Uses [`on_balance_volume()`] with the close and volume fields and pairs each
+    /// result with its candle's UTC timestamp. The first candle receives `initial`.
+    /// Empty input produces an empty time series.
+    ///
+    /// # Errors
+    ///
+    /// Propagates errors from the calculation or timestamp attachment.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use techseq::{Candle, CandleSeries, Sequence, UtcTimestamp};
+    ///
+    /// let rows = [(1, 10, 5_u64), (4, 11, 6)].map(|(secs, close, volume)| {
+    ///     let time = UtcTimestamp::from_timestamp_secs(secs).unwrap();
+    ///     Candle::try_new(time, 10, 12, 9, close, volume)
+    /// });
+    /// let bars = CandleSeries::try_new(rows.into_iter().collect::<Result<Vec<_>, _>>()?)?;
+    /// let obv = bars.on_balance_volume(5.0)?;
+    /// assert_eq!(obv.values().as_slice(), &[5.0, 11.0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn on_balance_volume(&self, initial: f64) -> Result<TimeSeries<f64>, TechnicalError> {
+        let rows = on_balance_volume(
             &self.apply(Candle::close),
             &self.apply(Candle::volume),
             initial,

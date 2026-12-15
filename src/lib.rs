@@ -16,11 +16,16 @@
 //!
 //! The `core` feature provides sequence operations, numerical statistics,
 //! typed columns, anchors, UTC time series, and candle data.
-//! The default `technical` feature includes `core` and adds indicators and
-//! event detection. Disable default features and select `core` for sequence
-//! and data APIs alone.
-//! The optional `la` feature includes `core` and adds pure-Rust matrix sequence
+//!
+//! The `technical` feature includes `core` and adds technical indicators and
+//! event detection.
+//!
+//! The `la` feature includes `core` and adds pure-Rust matrix sequence
 //! operations.
+//!
+//! For detailed explanation of individual module or function, check corresponding
+//! docstring.
+//!
 #![cfg_attr(
     feature = "technical",
     doc = "Import [`TechnicalSequenceExt`] for indicator methods such as [`cmo`]."
@@ -28,14 +33,19 @@
 #![cfg_attr(
     feature = "core",
     doc = r#"
-[`Sequence`] supplies eager transformations over finite, contiguous data.
-[`VecSequence<T>`] owns a vector, while sliding windows borrow slices of their
-source. [`NumericSequence<T>`] adds an explicit numeric container, and
+[`Sequence`] supplies contract of transformations over contiguous data.
+
+[`VecSequence<T>`] is the most basic implementation of [`Sequence`] which
+owns a vector, sliding windows borrow slices of their source.
+
+[`NumericSequence<T>`] defines an explicit numeric container,
 [`NumericSequenceExt`] provides statistics and transforms on compatible sequences.
-Transformations may change element types or produce nested sequences.
-[`MultiSequenceExt`] separates point rows into typed columns; [`zip`] and
-[`zip_as`] combine equal-length columns without silently truncating.
-[`AnchorSequenceExt`] creates borrowed views with distinct source identity;
+
+[`MultiSequenceExt`] separates point rows into typed columns.
+[`zip`] and [`zip_as`] combine equal-length columns.
+
+[`AnchorSequenceExt`] defines pinning location on [`Sequence`], creates borrowed
+views with distinct source identity.
 [`AnchoredSequence::subseq`] selects intervals closed on both sides.
 
 # Examples
@@ -104,8 +114,8 @@ pub use crate::technical::{
     aroon_down, aroon_up, bollinger_bands, cauchy_iqr_scale, cmo, finite_weighted_average,
     macd_line, mcginley_bands, mcginley_bands_with_spread, mcginley_cci, mcginley_cci_with_spread,
     mcginley_dynamic, mcginley_envelopes, mcginley_macd, mcginley_step, moving_center,
-    percentage_envelopes, ppo, rma, rolling_cauchy_iqr_scale, rolling_ulcer_index, stochastic, tsi,
-    tsi_with_models, ulcer_index, wilder_rsi,
+    on_balance_volume, percentage_envelopes, ppo, rma, rolling_cauchy_iqr_scale,
+    rolling_ulcer_index, stochastic, tsi, tsi_with_models, ulcer_index, wilder_rsi,
 };
 
 #[cfg(feature = "core")]

@@ -13,22 +13,35 @@
 // limitations under the License.
 
 //! Provides market-specific technical-analysis indicators.
+//! For explanation of individual indicator, check the docstring of source code.
 //!
 //! General statistical and signal-processing operations belong to
-//! [`crate::core::numerical`]. This layer supplies indicators such as [`cmo()`] as pure
+//! [`crate::core::numerical`].
+//!
+//! This layer supplies indicators such as [`cmo()`] as pure
 //! functions and through [`TechnicalSequenceExt`]. It works on numeric containers,
 //! arrays, and borrowed windows without requiring time-series or candle types.
+//!
 //! [`bollinger`] and [`envelopes`] calculate named band rows in canonical
 //! `(upper, middle, lower)` order. Separate columns with
 //! [`MultiSequenceExt`](crate::MultiSequenceExt) to reuse numerical operations.
+//!
 //! [`smoothing`] distinguishes bounded geometric weights from recursive EMA/RMA.
+//!
 //! [`oscillators`] supplies HLC stochastic, Wilder RSI and TSI.
+//!
 //! [`macd`] supplies MACD/PPO and [`ulcer`] measures downside dispersion.
+//!
 //! [`mod@aroon`] uses native-type extremum locations, while [`mcginley`] provides
-//! SMA-seeded adaptive centers and state-bearing rows. [`scale`] estimates
-//! sorted-half Cauchy scale. All calculations use compact output without dates
-//! or padding for raw inputs. [`bars`] adds OHLCV calculations and dated candle
-//! methods. [`events`] records observation and confirmation locations.
+//! SMA-seeded adaptive centers and state-bearing rows.
+//!
+//! [`scale`] estimates sorted-half Cauchy scale.
+//!
+//! [`bars`] adds OHLCV calculations and dated candle methods.
+//!
+//! [`obv`] tracks cumulative volume by close direction.
+//!
+//! [`events`] records observation and confirmation locations.
 //!
 //! # Examples
 //!
@@ -50,6 +63,7 @@ mod cmo;
 pub mod envelopes;
 pub mod macd;
 pub mod mcginley;
+pub mod obv;
 pub mod oscillators;
 mod points;
 pub mod scale;
@@ -62,6 +76,7 @@ pub use mcginley::{
     mcginley_bands, mcginley_bands_with_spread, mcginley_cci, mcginley_cci_with_spread,
     mcginley_dynamic, mcginley_envelopes, mcginley_macd, mcginley_step,
 };
+pub use obv::on_balance_volume;
 pub use oscillators::{stochastic, tsi, tsi_with_models, wilder_rsi};
 pub use points::*;
 pub use scale::{cauchy_iqr_scale, rolling_cauchy_iqr_scale};
