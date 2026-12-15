@@ -255,6 +255,49 @@ impl<P, V> CandleSeries<P, V> {
             values,
         )
     }
+
+    /// Attaches owned values to consecutive candle timestamps.
+    ///
+    /// Emits an empty series if `start == bars.len()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimeError::ResultRange`] if:
+    /// - `start` exceeds the number of candles
+    /// - `values.len()` exceeds the number of candles from `start`
+    /// - consuming `values` yields a different number of elements than `values.len()` expected.
+    ///
+    /// # Examples
+    ///
+    /// Attach each close-to-close change to the later candle's timestamp.
+    ///
+    /// ```
+    /// use techseq::{Candle, CandleSeries, Sequence, UtcTimestamp};
+    ///
+    /// let times = [1, 4, 9].map(|s| UtcTimestamp::from_timestamp_secs(s).unwrap());
+    ///
+    /// // Your candle series here.
+    /// let rows = times.into_iter().zip([2, 5, 4]).map(|(time, close)| {
+    ///     Candle::try_new(time, close, close, close, close, 20_u64)
+    /// }).collect::<Result<Vec<_>, _>>()?;
+    /// let bars = CandleSeries::try_new(rows)?;
+    ///
+    /// // It can be any series, for example, custom indicator.
+    /// let changes = bars.window_array::<2>()?
+    ///     .apply(|[previous, current]| current.close() - previous.close());
+    ///
+    /// // The above series is a first diff of original series, so we start from 1.
+    /// let dated = bars.with_value_at(1, changes)?;
+    /// assert_eq!(dated.timestamps().as_slice(), &times[1..]);
+    /// assert_eq!(dated.values().as_slice(), &[3, -1]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn with_value_at<T, S>(&self, start: usize, values: S) -> Result<TimeSeries<T>, TimeError>
+    where
+        S: Sequence<Element = T> + IntoIterator<Item = T>,
+    {
+        self.attach(start, values)
+    }
 }
 
 impl<P, V> Sequence for CandleSeries<P, V> {
