@@ -19,6 +19,8 @@
 //! The default `technical` feature includes `core` and adds indicators and
 //! event detection. Disable default features and select `core` for sequence
 //! and data APIs alone.
+//! The optional `la` feature includes `core` and adds pure-Rust matrix sequence
+//! operations.
 #![cfg_attr(
     feature = "technical",
     doc = "Import [`TechnicalSequenceExt`] for indicator methods such as [`cmo`]."
@@ -78,6 +80,8 @@ pub use crate::core::anchor::{
     Anchor, AnchorBound, AnchorError, AnchorSequenceExt, AnchoredSequence, END_OF_SEQUENCE,
     START_OF_SEQUENCE, SequenceBoundary,
 };
+#[cfg(feature = "la")]
+pub use crate::core::matrix_seq::{MatrixSequence, MatrixSequenceError};
 #[cfg(feature = "core")]
 pub use crate::core::multiple_seq::{
     ColumnTuple, FieldTuple, MultiPoint, MultiSequenceError, MultiSequenceExt, zip, zip_as,

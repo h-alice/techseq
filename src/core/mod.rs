@@ -31,6 +31,9 @@ pub mod multiple_seq;
 pub mod numerical;
 pub mod sequence;
 
+#[cfg(feature = "la")]
+pub mod matrix_seq;
+
 /// Validated candle data and field projections.
 pub mod candle;
 /// Generic UTC-dated sequences and exact clock alignment.
