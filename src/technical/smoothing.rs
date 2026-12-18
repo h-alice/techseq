@@ -176,10 +176,13 @@ where
 /// Calculates SMA-seeded recursive Wilder smoothing.
 ///
 /// Emits the first-window mean at index `period-1`, then uses
-/// `r' = x/period + (1-1/period)*r`. Output length is `max(n-period+1, 0)`.
-/// Period one directly copies converted observations; otherwise nonfinite state
-/// propagates without resets. Integer conversion can round and sums can overflow.
-/// This recurrence differs from finite-window smoothed weighting.
+/// `r' = b*r + (1-b)*x` with `b = (period-1)/period`, computed by TA-Lib's RMA.
+/// Output length is `max(n-period+1, 0)`. Period one directly copies converted
+/// observations; otherwise nonfinite state propagates without resets. Integer
+/// conversion can round and sums can overflow. This recurrence differs from
+/// finite-window smoothed weighting. Periods above TA-Lib's maximum of 100000,
+/// and series longer than TA-Lib's 100000001 values, use
+/// `r' = x*(1/period) + (1-1/period)*r`, computed here.
 ///
 /// # Errors
 ///
@@ -205,6 +208,21 @@ where
     }
     if period == 1 {
         return Ok(sequence.apply(|x| x.to_f64()));
+    }
+    if let Ok(ta_period) = i32::try_from(period)
+        && ta_period <= 100_000
+        && sequence.len() - 1 <= ta_lib::Core::INDEX_MAX
+    {
+        let input: Vec<f64> = sequence.iter().map(|x| x.to_f64()).collect();
+        let mut result = vec![0.0; input.len() - period + 1];
+        #[expect(
+            clippy::expect_used,
+            reason = "the period and the length are in TA-Lib's range, and the input holds a complete seed"
+        )]
+        ta_lib::Core::new()
+            .rma(0, input.len() - 1, &input, ta_period, &mut result)
+            .expect("RMA accepts periods 2..=100000 over at least one window");
+        return Ok(result.into());
     }
     #[expect(clippy::expect_used, reason = "period has been validated before")]
     let mut current =

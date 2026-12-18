@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [Technical] `rma`, which Wilder RSI, ATR and the directional movement family smooth with, is computed by the `ta-lib` crate for periods 2 to 100000; values change only by rounding.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
